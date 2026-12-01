@@ -8,7 +8,6 @@ import discoveringStore from "./discoveringProcessStore";
 import { OPCUA_ORGAN_STATES, SpinalOPCUADiscoverModel } from "spinal-model-opcua";
 import { ITreeOption } from "../interfaces/ITreeOption";
 import { NAMES_TO_IGNORE, noSessionError, noSubscriptionError } from "./constants";
-import OPCUAFactory from "./OPCUAFactory";
 import spinalLog from "./displayLog";
 
 const userIdentity: UserIdentityInfo = { type: UserTokenType.Anonymous };
@@ -47,8 +46,6 @@ export class OPCUAService extends EventEmitter {
 	private _discoverModel: SpinalOPCUADiscoverModel | undefined = undefined; // model used to save the discovering process in the spinal system, if provided in the constructor
 
 	public isVariable = OPCUAService.isVariable; // static method to check if a node is a variable
-	private isReconnecting: boolean = false;
-
 	public constructor(url: string, model?: SpinalOPCUADiscoverModel) {
 		super();
 		this.endpointUrl = url;
@@ -72,7 +69,7 @@ export class OPCUAService extends EventEmitter {
 			defaultTransactionTimeout: 60 * 1000, // 60 seconds
 			transportTimeout: 90 * 1000, // 90 seconds
 			connectionStrategy: {
-				maxRetry: 3,
+				maxRetry: -1, // retry indefinitely, including when the server is unavailable at startup
 				initialDelay: 1000,
 				maxDelay: 10 * 1000,
 				randomisationFactor: 0.2, // 20% randomisation
@@ -89,28 +86,37 @@ export class OPCUAService extends EventEmitter {
 			spinalLog.warn(`[${this.endpointUrl}] connection attempt ${number} failed; retrying in ${delay}ms`);
 		});
 
-		client.on("after_reconnection", () => {
-			const isReconnection = true;
-			for (const { nodes, callback, onMonitorItem } of this.monitoredItemsData) {
-				this.monitorItem(nodes, callback, isReconnection, onMonitorItem);
-			}
+		client.on("start_reconnection", () => {
+			spinalLog.warn(`[${this.endpointUrl}] connection lost; reconnecting until the server is available`);
 		});
 
-		client.on("connection_lost", () => this.reconnect());
+		client.on("connection_reestablished", () => {
+			// node-opcua repairs the session, subscriptions and monitored items before
+			// emitting this event. Existing COV callbacks therefore resume automatically.
+			spinalLog.log(`[${this.endpointUrl}] connection reestablished; COV monitoring resumed`);
+		});
 	}
 
 	public async checkAndReestablishConnection(userIdentity?: UserIdentityInfo): Promise<void> {
-		if (this.client && this.session) return;
+		if (this.client && this.session && this.subscription) return;
 
 		this.client = await this.createClient();
 		await this.connect(userIdentity);
 	}
 
 	public async disconnect(): Promise<void> {
-		if (this.session) await this.session.close();
+		const session = this.session;
+		const client = this.client;
 
-		OPCUAFactory.resetOPCUAInstance(this.endpointUrl); // reset the instance in the factory
-		if (this.client) await this.client.disconnect();
+		this.subscription = undefined;
+		this.session = undefined;
+		this.client = undefined;
+
+		try {
+			if (session) await session.close();
+		} finally {
+			if (client) await client.disconnect();
+		}
 	}
 
 	private async _createSession(): Promise<ClientSession> {
@@ -128,15 +134,13 @@ export class OPCUAService extends EventEmitter {
 	}
 
 	private _listenSessionEvent(session: ClientSession): void {
-		session.on("session_closed", () => {
-			// spinalLog.log(" Warning => Session closed");
-			this.reconnect();
-		});
+		session.on("session_closed", () => spinalLog.warn(`[${this.endpointUrl}] OPC UA session closed`));
 		// session.on("keepalive", () => {
 		// 	// spinalLog.log("session keepalive");
 		// })
 		session.on("keepalive_failure", () => {
-			this.reconnect();
+			// The client secure-channel reconnection mechanism performs the repair.
+			spinalLog.warn(`[${this.endpointUrl}] OPC UA session keepalive failed`);
 		});
 	}
 
@@ -168,26 +172,19 @@ export class OPCUAService extends EventEmitter {
 			await this.client.connect(this.endpointUrl);
 			this.session = await this._createSession();
 			this.subscription = await this.createSubscription();
+			await this._restoreCovMonitoring();
 		} catch (error) {
 			throw new OPCUAConnectionError(this.endpointUrl, error);
 		}
 	}
 
-	private async reconnect() {
-		try {
-			if (this.isReconnecting) return;
-
-			if (!this.client) this.client = await this.createClient();
-
-			this.isReconnecting = true;
-			await this.client.disconnect();
-			await this.connect();
-
-			this.isReconnecting = false;
-		} catch (error) {
-			spinalLog.log(`Reconnection failed to ${this.endpointUrl}`, error);
-			this.isReconnecting = false;
-			// OPCUAFactory.resetOPCUAInstance(this.endpointUrl); // reset the instance in the factory
+	private async _restoreCovMonitoring(): Promise<void> {
+		for (const { nodes, callback, onMonitorItem } of this.monitoredItemsData) {
+			try {
+				await this.monitorItem(nodes, callback, true, onMonitorItem);
+			} catch (error) {
+				spinalLog.warn(`[${this.endpointUrl}] failed to restore COV monitoring`, error);
+			}
 		}
 	}
 
@@ -205,7 +202,7 @@ export class OPCUAService extends EventEmitter {
 
 		// Initialize the queuedNodeIds set with the nodeIds already in the queue to avoid duplicates
 		queue = queue.filter((node: IOPCNode) => {
-			const nodeId = node.nodeId.toString();
+			const nodeId = node?.nodeId?.toString();
 			if (queuedNodeIds.has(nodeId)) return false;
 			queuedNodeIds.add(nodeId);
 			return true;
@@ -374,7 +371,7 @@ export class OPCUAService extends EventEmitter {
 		const values = dataValues.map((dataValue, index) => {
 			if (!dataValue.statusCode.isGoodish()) {
 				if (dataValue.statusCode.value === StatusCodes.BadNodeIdUnknown.value || dataValue.statusCode.value === StatusCodes.BadNodeIdInvalid.value) {
-					invalidNodeIds.add(node[index].nodeId.toString());
+					invalidNodeIds.add(node[index]?.nodeId?.toString());
 				}
 				return null;
 			}
@@ -427,7 +424,7 @@ export class OPCUAService extends EventEmitter {
 				let tempValue = value;
 
 				if (dataType == DataType.Boolean) tempValue = value == 0 ? false : true; // convert 1 and 0 to boolean
-				statusCode = await (this.session as any).writeSingleNode(node.nodeId.toString(), { dataType, value: tempValue });
+				statusCode = await (this.session as any).writeSingleNode(node?.nodeId?.toString(), { dataType, value: tempValue });
 
 				if (statusCode.isGoodish()) isGood = true;
 			}
@@ -446,16 +443,12 @@ export class OPCUAService extends EventEmitter {
 
 		nodes = Array.isArray(nodes) ? nodes : [nodes];
 
-		// if not reconnection save the monitored items for reconnexion}
-		if (!isReconnection) {
-			const data = { nodes, callback, onMonitorItem };
-			this.monitoredItemsData.push(data);
-		}
-
 		const { numericNodes, nonNumericNodes, nodeIdToNodeObj } = this._splitNumericAndNonNumericNodes(nodes);
 
 		await this._monitorNodeGroup(numericNodes, callback, nodeIdToNodeObj, true, onMonitorItem);
 		await this._monitorNodeGroup(nonNumericNodes, callback, nodeIdToNodeObj, false, onMonitorItem);
+
+		if (!isReconnection) this.monitoredItemsData.push({ nodes: [...nodes], callback, onMonitorItem });
 	}
 
 	private async _monitorNodeGroup(nodeIds: string[], callback: CovCallbackType, nodeIdToNodeObj: Record<string, IOPCNode>, isNumeric: boolean = false, onMonitorItem?: (item: ClientMonitoredItemBase) => void): Promise<void> {
@@ -549,13 +542,13 @@ export class OPCUAService extends EventEmitter {
 	///////////////////////////////////////////////////////////////////////////
 
 	private _listenMonitoredItemEvents(monitoredItem: ClientMonitoredItemBase, callback: CovCallbackType, nodeIdToNode: { [key: string]: IOPCNode }) {
-		const nodeId = monitoredItem.itemToMonitor.nodeId.toString();
+		const nodeId = monitoredItem?.itemToMonitor?.nodeId?.toString();
 		const node = nodeIdToNode[nodeId];
 
 		// spinalLog.log(`Monitor ${node.path} with COV`);
 
 		monitoredItem.on("changed", (dataValue: DataValue) => {
-			const nodeId = monitoredItem.itemToMonitor.nodeId.toString();
+			const nodeId = monitoredItem?.itemToMonitor?.nodeId?.toString();
 			const node = nodeIdToNode[nodeId];
 			const value: any = this._formatDataValue(dataValue);
 			callback(node, value, monitoredItem);
@@ -563,7 +556,7 @@ export class OPCUAService extends EventEmitter {
 
 		//@ts-ignore
 		monitoredItem.on("err", (err: Error) => {
-			const nodeId = monitoredItem.itemToMonitor.nodeId.toString();
+			const nodeId = monitoredItem?.itemToMonitor?.nodeId?.toString();
 			const node = nodeIdToNode[nodeId];
 			spinalLog.log(`[Error - COV] - ${node.path} due to: ${err.message}`);
 		});
@@ -604,7 +597,7 @@ export class OPCUAService extends EventEmitter {
 	private async _addNodeToNodesObject(nodes: IOPCNode[], nodesObj: { [key: string]: IOPCNode } = {}) {
 		const addedNodes: IOPCNode[] = [];
 		for (const child of nodes) {
-			const nodeId = child.nodeId.toString();
+			const nodeId = child?.nodeId?.toString();
 			if (Object.prototype.hasOwnProperty.call(nodesObj, nodeId)) continue;
 
 			const parent = nodesObj[child.parentId];
@@ -727,7 +720,7 @@ export class OPCUAService extends EventEmitter {
 
 			let tree = await this._getEntryPoint(entryPointPath);
 			queue = [tree];
-			nodesObj = { [tree.nodeId.toString()]: tree };
+			nodesObj = { [tree?.nodeId?.toString()]: tree };
 		}
 
 		return { queue, nodesObj, browseMode };
@@ -741,7 +734,7 @@ export class OPCUAService extends EventEmitter {
 			if (Object.prototype.hasOwnProperty.call(obj, key)) {
 				const node = obj[key];
 				const parent = obj[node.parentId];
-				if (this.isVariable(node)) variables.push(node.nodeId.toString());
+				if (this.isVariable(node)) variables.push(node?.nodeId?.toString());
 
 				if (parent) {
 					if (!parent.children) parent.children = [];
@@ -750,7 +743,7 @@ export class OPCUAService extends EventEmitter {
 			}
 		}
 
-		let tree = obj[entryPoint.nodeId.toString()];
+		let tree = obj[entryPoint?.nodeId?.toString()];
 		return { tree, variables };
 	}
 
@@ -843,7 +836,7 @@ export class OPCUAService extends EventEmitter {
 			currentNode = children.find((el) => [el.browseName?.toLowerCase(), el.displayName?.toLowerCase()].includes(currentPath));
 		}
 
-		if (currentNode) return this.readNodeDescription(currentNode.nodeId.toString(), path);
+		if (currentNode) return this.readNodeDescription(currentNode?.nodeId?.toString(), path);
 		return currentNode;
 	}
 
@@ -853,7 +846,7 @@ export class OPCUAService extends EventEmitter {
 		const nodeIdToNodeObj: { [key: string]: IOPCNode } = {};
 
 		for (const node of nodes) {
-			const nodeIdStr = node.nodeId.toString();
+			const nodeIdStr = node?.nodeId?.toString();
 			if (typeof node.value?.dataType !== "undefined" && isNumericDataType(node.value?.dataType)) {
 				numericNodes.push(nodeIdStr);
 			} else {

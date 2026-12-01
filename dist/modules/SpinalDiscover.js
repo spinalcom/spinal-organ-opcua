@@ -234,8 +234,9 @@ class SpinalDiscover extends events_1.EventEmitter {
                     if (!gatewayData || gatewayData.length <= 0)
                         continue;
                     const deviceData = gatewayData.find((el) => {
+                        var _a, _b;
                         const key = (0, utils_1.getNodeKey)(nodeTocreate);
-                        return (0, utils_1.normalizePath)(el.node.path || "") === key || el.node.nodeId.toString() === key;
+                        return (0, utils_1.normalizePath)(el.node.path || "") === key || ((_b = (_a = el === null || el === void 0 ? void 0 : el.node) === null || _a === void 0 ? void 0 : _a.nodeId) === null || _b === void 0 ? void 0 : _b.toString()) === key;
                     });
                     if (!deviceData)
                         continue;

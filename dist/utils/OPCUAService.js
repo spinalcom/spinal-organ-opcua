@@ -16,7 +16,6 @@ const utils_1 = require("./utils");
 const discoveringProcessStore_1 = require("./discoveringProcessStore");
 const spinal_model_opcua_1 = require("spinal-model-opcua");
 const constants_1 = require("./constants");
-const OPCUAFactory_1 = require("./OPCUAFactory");
 const displayLog_1 = require("./displayLog");
 const userIdentity = { type: node_opcua_1.UserTokenType.Anonymous };
 const DISCOVER_CHECKPOINT_BATCH_COUNT = 25; // Number of nodes to process before saving a checkpoint during discovery
@@ -46,7 +45,6 @@ class OPCUAService extends events_1.EventEmitter {
         this.clientAlarms = new node_opcua_1.ClientAlarmList();
         this._discoverModel = undefined; // model used to save the discovering process in the spinal system, if provided in the constructor
         this.isVariable = OPCUAService.isVariable; // static method to check if a node is a variable
-        this.isReconnecting = false;
         this.endpointUrl = url;
         this._discoverModel = model;
     }
@@ -66,7 +64,7 @@ class OPCUAService extends events_1.EventEmitter {
                 defaultTransactionTimeout: 60 * 1000,
                 transportTimeout: 90 * 1000,
                 connectionStrategy: {
-                    maxRetry: 3,
+                    maxRetry: -1,
                     initialDelay: 1000,
                     maxDelay: 10 * 1000,
                     randomisationFactor: 0.2, // 20% randomisation
@@ -80,17 +78,18 @@ class OPCUAService extends events_1.EventEmitter {
         client.on("backoff", (number, delay) => {
             displayLog_1.default.warn(`[${this.endpointUrl}] connection attempt ${number} failed; retrying in ${delay}ms`);
         });
-        client.on("after_reconnection", () => {
-            const isReconnection = true;
-            for (const { nodes, callback, onMonitorItem } of this.monitoredItemsData) {
-                this.monitorItem(nodes, callback, isReconnection, onMonitorItem);
-            }
+        client.on("start_reconnection", () => {
+            displayLog_1.default.warn(`[${this.endpointUrl}] connection lost; reconnecting until the server is available`);
         });
-        client.on("connection_lost", () => this.reconnect());
+        client.on("connection_reestablished", () => {
+            // node-opcua repairs the session, subscriptions and monitored items before
+            // emitting this event. Existing COV callbacks therefore resume automatically.
+            displayLog_1.default.log(`[${this.endpointUrl}] connection reestablished; COV monitoring resumed`);
+        });
     }
     checkAndReestablishConnection(userIdentity) {
         return __awaiter(this, void 0, void 0, function* () {
-            if (this.client && this.session)
+            if (this.client && this.session && this.subscription)
                 return;
             this.client = yield this.createClient();
             yield this.connect(userIdentity);
@@ -98,11 +97,19 @@ class OPCUAService extends events_1.EventEmitter {
     }
     disconnect() {
         return __awaiter(this, void 0, void 0, function* () {
-            if (this.session)
-                yield this.session.close();
-            OPCUAFactory_1.default.resetOPCUAInstance(this.endpointUrl); // reset the instance in the factory
-            if (this.client)
-                yield this.client.disconnect();
+            const session = this.session;
+            const client = this.client;
+            this.subscription = undefined;
+            this.session = undefined;
+            this.client = undefined;
+            try {
+                if (session)
+                    yield session.close();
+            }
+            finally {
+                if (client)
+                    yield client.disconnect();
+            }
         });
     }
     _createSession() {
@@ -121,15 +128,13 @@ class OPCUAService extends events_1.EventEmitter {
         });
     }
     _listenSessionEvent(session) {
-        session.on("session_closed", () => {
-            // spinalLog.log(" Warning => Session closed");
-            this.reconnect();
-        });
+        session.on("session_closed", () => displayLog_1.default.warn(`[${this.endpointUrl}] OPC UA session closed`));
         // session.on("keepalive", () => {
         // 	// spinalLog.log("session keepalive");
         // })
         session.on("keepalive_failure", () => {
-            this.reconnect();
+            // The client secure-channel reconnection mechanism performs the repair.
+            displayLog_1.default.warn(`[${this.endpointUrl}] OPC UA session keepalive failed`);
         });
     }
     createSubscription() {
@@ -162,28 +167,22 @@ class OPCUAService extends events_1.EventEmitter {
                 yield this.client.connect(this.endpointUrl);
                 this.session = yield this._createSession();
                 this.subscription = yield this.createSubscription();
+                yield this._restoreCovMonitoring();
             }
             catch (error) {
                 throw new OPCUAConnectionError(this.endpointUrl, error);
             }
         });
     }
-    reconnect() {
+    _restoreCovMonitoring() {
         return __awaiter(this, void 0, void 0, function* () {
-            try {
-                if (this.isReconnecting)
-                    return;
-                if (!this.client)
-                    this.client = yield this.createClient();
-                this.isReconnecting = true;
-                yield this.client.disconnect();
-                yield this.connect();
-                this.isReconnecting = false;
-            }
-            catch (error) {
-                displayLog_1.default.log(`Reconnection failed to ${this.endpointUrl}`, error);
-                this.isReconnecting = false;
-                // OPCUAFactory.resetOPCUAInstance(this.endpointUrl); // reset the instance in the factory
+            for (const { nodes, callback, onMonitorItem } of this.monitoredItemsData) {
+                try {
+                    yield this.monitorItem(nodes, callback, true, onMonitorItem);
+                }
+                catch (error) {
+                    displayLog_1.default.warn(`[${this.endpointUrl}] failed to restore COV monitoring`, error);
+                }
             }
         });
     }
@@ -199,7 +198,8 @@ class OPCUAService extends events_1.EventEmitter {
             const queuedNodeIds = new Set();
             // Initialize the queuedNodeIds set with the nodeIds already in the queue to avoid duplicates
             queue = queue.filter((node) => {
-                const nodeId = node.nodeId.toString();
+                var _a;
+                const nodeId = (_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString();
                 if (queuedNodeIds.has(nodeId))
                     return false;
                 queuedNodeIds.add(nodeId);
@@ -356,9 +356,10 @@ class OPCUAService extends events_1.EventEmitter {
                 dataValues.push(...result);
             const invalidNodeIds = new Set();
             const values = dataValues.map((dataValue, index) => {
+                var _a, _b;
                 if (!dataValue.statusCode.isGoodish()) {
                     if (dataValue.statusCode.value === node_opcua_1.StatusCodes.BadNodeIdUnknown.value || dataValue.statusCode.value === node_opcua_1.StatusCodes.BadNodeIdInvalid.value) {
-                        invalidNodeIds.add(node[index].nodeId.toString());
+                        invalidNodeIds.add((_b = (_a = node[index]) === null || _a === void 0 ? void 0 : _a.nodeId) === null || _b === void 0 ? void 0 : _b.toString());
                     }
                     return null;
                 }
@@ -396,6 +397,7 @@ class OPCUAService extends events_1.EventEmitter {
         });
     }
     writeNode(node, value) {
+        var _a;
         return __awaiter(this, void 0, void 0, function* () {
             if (!this.session)
                 throw constants_1.noSessionError;
@@ -411,7 +413,7 @@ class OPCUAService extends events_1.EventEmitter {
                     let tempValue = value;
                     if (dataType == node_opcua_1.DataType.Boolean)
                         tempValue = value == 0 ? false : true; // convert 1 and 0 to boolean
-                    statusCode = yield this.session.writeSingleNode(node.nodeId.toString(), { dataType, value: tempValue });
+                    statusCode = yield this.session.writeSingleNode((_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString(), { dataType, value: tempValue });
                     if (statusCode.isGoodish())
                         isGood = true;
                 }
@@ -430,14 +432,11 @@ class OPCUAService extends events_1.EventEmitter {
             if (!this.subscription)
                 throw constants_1.noSubscriptionError;
             nodes = Array.isArray(nodes) ? nodes : [nodes];
-            // if not reconnection save the monitored items for reconnexion}
-            if (!isReconnection) {
-                const data = { nodes, callback, onMonitorItem };
-                this.monitoredItemsData.push(data);
-            }
             const { numericNodes, nonNumericNodes, nodeIdToNodeObj } = this._splitNumericAndNonNumericNodes(nodes);
             yield this._monitorNodeGroup(numericNodes, callback, nodeIdToNodeObj, true, onMonitorItem);
             yield this._monitorNodeGroup(nonNumericNodes, callback, nodeIdToNodeObj, false, onMonitorItem);
+            if (!isReconnection)
+                this.monitoredItemsData.push({ nodes: [...nodes], callback, onMonitorItem });
         });
     }
     _monitorNodeGroup(nodeIds, callback, nodeIdToNodeObj, isNumeric = false, onMonitorItem) {
@@ -526,18 +525,21 @@ class OPCUAService extends events_1.EventEmitter {
     }
     ///////////////////////////////////////////////////////////////////////////
     _listenMonitoredItemEvents(monitoredItem, callback, nodeIdToNode) {
-        const nodeId = monitoredItem.itemToMonitor.nodeId.toString();
+        var _a, _b;
+        const nodeId = (_b = (_a = monitoredItem === null || monitoredItem === void 0 ? void 0 : monitoredItem.itemToMonitor) === null || _a === void 0 ? void 0 : _a.nodeId) === null || _b === void 0 ? void 0 : _b.toString();
         const node = nodeIdToNode[nodeId];
         // spinalLog.log(`Monitor ${node.path} with COV`);
         monitoredItem.on("changed", (dataValue) => {
-            const nodeId = monitoredItem.itemToMonitor.nodeId.toString();
+            var _a, _b;
+            const nodeId = (_b = (_a = monitoredItem === null || monitoredItem === void 0 ? void 0 : monitoredItem.itemToMonitor) === null || _a === void 0 ? void 0 : _a.nodeId) === null || _b === void 0 ? void 0 : _b.toString();
             const node = nodeIdToNode[nodeId];
             const value = this._formatDataValue(dataValue);
             callback(node, value, monitoredItem);
         });
         //@ts-ignore
         monitoredItem.on("err", (err) => {
-            const nodeId = monitoredItem.itemToMonitor.nodeId.toString();
+            var _a, _b;
+            const nodeId = (_b = (_a = monitoredItem === null || monitoredItem === void 0 ? void 0 : monitoredItem.itemToMonitor) === null || _a === void 0 ? void 0 : _a.nodeId) === null || _b === void 0 ? void 0 : _b.toString();
             const node = nodeIdToNode[nodeId];
             displayLog_1.default.log(`[Error - COV] - ${node.path} due to: ${err.message}`);
         });
@@ -573,10 +575,11 @@ class OPCUAService extends events_1.EventEmitter {
         });
     }
     _addNodeToNodesObject(nodes, nodesObj = {}) {
+        var _a;
         return __awaiter(this, void 0, void 0, function* () {
             const addedNodes = [];
             for (const child of nodes) {
-                const nodeId = child.nodeId.toString();
+                const nodeId = (_a = child === null || child === void 0 ? void 0 : child.nodeId) === null || _a === void 0 ? void 0 : _a.toString();
                 if (Object.prototype.hasOwnProperty.call(nodesObj, nodeId))
                     continue;
                 const parent = nodesObj[child.parentId];
@@ -671,6 +674,7 @@ class OPCUAService extends events_1.EventEmitter {
         });
     }
     _getDiscoverStarterData(entryPointPath, useLastResult) {
+        var _a;
         return __awaiter(this, void 0, void 0, function* () {
             let queue, nodesObj;
             let browseMode = "unicast"; //always use unicast browsing
@@ -685,12 +689,13 @@ class OPCUAService extends events_1.EventEmitter {
                 // if no last result or error in file reading, use unicast browsing
                 let tree = yield this._getEntryPoint(entryPointPath);
                 queue = [tree];
-                nodesObj = { [tree.nodeId.toString()]: tree };
+                nodesObj = { [(_a = tree === null || tree === void 0 ? void 0 : tree.nodeId) === null || _a === void 0 ? void 0 : _a.toString()]: tree };
             }
             return { queue, nodesObj, browseMode };
         });
     }
     _convertObjToTree(entryPointPath, obj) {
+        var _a, _b;
         return __awaiter(this, void 0, void 0, function* () {
             let entryPoint = yield this._getEntryPoint(entryPointPath);
             const variables = [];
@@ -699,7 +704,7 @@ class OPCUAService extends events_1.EventEmitter {
                     const node = obj[key];
                     const parent = obj[node.parentId];
                     if (this.isVariable(node))
-                        variables.push(node.nodeId.toString());
+                        variables.push((_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString());
                     if (parent) {
                         if (!parent.children)
                             parent.children = [];
@@ -707,7 +712,7 @@ class OPCUAService extends events_1.EventEmitter {
                     }
                 }
             }
-            let tree = obj[entryPoint.nodeId.toString()];
+            let tree = obj[(_b = entryPoint === null || entryPoint === void 0 ? void 0 : entryPoint.nodeId) === null || _b === void 0 ? void 0 : _b.toString()];
             return { tree, variables };
         });
     }
@@ -779,6 +784,7 @@ class OPCUAService extends events_1.EventEmitter {
     }
     ////////////////////////////////////////////////// REMOVE BELOW
     searchNodeUsingTreeBrowse(path) {
+        var _a;
         return __awaiter(this, void 0, void 0, function* () {
             if (!(path === null || path === void 0 ? void 0 : path.startsWith("/Objects")))
                 path = (0, utils_1.normalizePath)("/Objects" + `/${path}`);
@@ -793,18 +799,18 @@ class OPCUAService extends events_1.EventEmitter {
                 currentNode = children.find((el) => { var _a, _b; return [(_a = el.browseName) === null || _a === void 0 ? void 0 : _a.toLowerCase(), (_b = el.displayName) === null || _b === void 0 ? void 0 : _b.toLowerCase()].includes(currentPath); });
             }
             if (currentNode)
-                return this.readNodeDescription(currentNode.nodeId.toString(), path);
+                return this.readNodeDescription((_a = currentNode === null || currentNode === void 0 ? void 0 : currentNode.nodeId) === null || _a === void 0 ? void 0 : _a.toString(), path);
             return currentNode;
         });
     }
     _splitNumericAndNonNumericNodes(nodes) {
-        var _a, _b;
+        var _a, _b, _c;
         const numericNodes = [];
         const nonNumericNodes = [];
         const nodeIdToNodeObj = {};
         for (const node of nodes) {
-            const nodeIdStr = node.nodeId.toString();
-            if (typeof ((_a = node.value) === null || _a === void 0 ? void 0 : _a.dataType) !== "undefined" && (0, utils_1.isNumericDataType)((_b = node.value) === null || _b === void 0 ? void 0 : _b.dataType)) {
+            const nodeIdStr = (_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString();
+            if (typeof ((_b = node.value) === null || _b === void 0 ? void 0 : _b.dataType) !== "undefined" && (0, utils_1.isNumericDataType)((_c = node.value) === null || _c === void 0 ? void 0 : _c.dataType)) {
                 numericNodes.push(nodeIdStr);
             }
             else {

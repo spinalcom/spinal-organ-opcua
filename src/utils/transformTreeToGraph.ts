@@ -79,7 +79,7 @@ export async function getNodeAlreadyCreated(context: SpinalContext, network: Spi
 	if (address == null || port == null) return {};
 
 	const pathKey = normalizePath(opcNode.path || "");
-	const device = index.get(createDeviceIndexKey(address, port, pathKey)) || index.get(createDeviceIndexKey(address, port, opcNode.nodeId.toString()));
+	const device = index.get(createDeviceIndexKey(address, port, pathKey)) || index.get(createDeviceIndexKey(address, port, opcNode?.nodeId?.toString()));
 
 	if (!device) return {}; // If no device found, return an empty object
 	const info = device.info.get();
@@ -121,7 +121,7 @@ async function getNodeAndRelation(opcNode: IOPCNode, nodesAlreadyCreated: { [key
 
 function _updateNodeInfo(spinalNode: SpinalNode, opcNode: IOPCNode): SpinalNode {
 	spinalNode.info.name.set(opcNode.displayName || opcNode.browseName);
-	spinalNode.info.idNetwork.set(opcNode.nodeId.toString());
+	spinalNode.info.idNetwork.set(opcNode?.nodeId?.toString());
 	spinalNode.info.path.set(normalizePath(opcNode.path || ""));
 
 	if (spinalNode.info.displayName) spinalNode.info.displayName.set(opcNode.displayName || opcNode.browseName);
@@ -133,7 +133,7 @@ function _updateNodeInfo(spinalNode: SpinalNode, opcNode: IOPCNode): SpinalNode 
 function _generateNodeAndRelation(node: IOPCNode, values: { [key: string]: any } = {}): { node: SpinalNode; relation: string; alreadyExist: boolean } {
 	let element;
 	let param: any = {
-		id: node.nodeId.toString(),
+		id: node?.nodeId?.toString(),
 		name: node.displayName,
 		path: normalizePath(node.path || ""),
 		displayName: node.displayName || node.browseName,
@@ -178,7 +178,7 @@ function _generateNodeAndRelation(node: IOPCNode, values: { [key: string]: any }
 
 function _generateDevice(node: IOPCNode) {
 	let param = {
-		id: node.nodeId.toString(),
+		id: node?.nodeId?.toString(),
 		name: node.displayName,
 		type: SpinalBmsDevice.nodeTypeName,
 		path: node.path,
@@ -235,7 +235,7 @@ function _formatTree(tree: IOPCNode) {
 		// if (item.nodeClass == NodeClass.Variable && (!item?.children || item?.children?.length == 0)) {
 		// 	result.attributes.push(item);
 		// } else {
-			result.children.push(item);
+		result.children.push(item);
 		// }
 	}
 

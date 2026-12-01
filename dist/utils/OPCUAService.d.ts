@@ -23,7 +23,6 @@ export declare class OPCUAService extends EventEmitter {
     private clientAlarms;
     private _discoverModel;
     isVariable: typeof OPCUAService.isVariable;
-    private isReconnecting;
     constructor(url: string, model?: SpinalOPCUADiscoverModel);
     private createClient;
     private _listenClientEvents;
@@ -33,7 +32,7 @@ export declare class OPCUAService extends EventEmitter {
     private _listenSessionEvent;
     private createSubscription;
     private connect;
-    private reconnect;
+    private _restoreCovMonitoring;
     getTree(options?: ITreeOption): Promise<{
         tree: IOPCNode;
         variables: string[];

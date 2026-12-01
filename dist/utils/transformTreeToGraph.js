@@ -76,6 +76,7 @@ function createExistingDeviceIndex(devices) {
 }
 exports.createExistingDeviceIndex = createExistingDeviceIndex;
 function getNodeAlreadyCreated(context, network, opcNode, deviceIndex) {
+    var _a;
     return __awaiter(this, void 0, void 0, function* () {
         const index = deviceIndex || createExistingDeviceIndex(yield network.getChildrenInContext(context));
         const serverInfo = opcNode.server;
@@ -84,7 +85,7 @@ function getNodeAlreadyCreated(context, network, opcNode, deviceIndex) {
         if (address == null || port == null)
             return {};
         const pathKey = (0, utils_1.normalizePath)(opcNode.path || "");
-        const device = index.get(createDeviceIndexKey(address, port, pathKey)) || index.get(createDeviceIndexKey(address, port, opcNode.nodeId.toString()));
+        const device = index.get(createDeviceIndexKey(address, port, pathKey)) || index.get(createDeviceIndexKey(address, port, (_a = opcNode === null || opcNode === void 0 ? void 0 : opcNode.nodeId) === null || _a === void 0 ? void 0 : _a.toString()));
         if (!device)
             return {}; // If no device found, return an empty object
         const info = device.info.get();
@@ -124,8 +125,9 @@ function getNodeAndRelation(opcNode, nodesAlreadyCreated, values = {}, depth = 0
     });
 }
 function _updateNodeInfo(spinalNode, opcNode) {
+    var _a;
     spinalNode.info.name.set(opcNode.displayName || opcNode.browseName);
-    spinalNode.info.idNetwork.set(opcNode.nodeId.toString());
+    spinalNode.info.idNetwork.set((_a = opcNode === null || opcNode === void 0 ? void 0 : opcNode.nodeId) === null || _a === void 0 ? void 0 : _a.toString());
     spinalNode.info.path.set((0, utils_1.normalizePath)(opcNode.path || ""));
     if (spinalNode.info.displayName)
         spinalNode.info.displayName.set(opcNode.displayName || opcNode.browseName);
@@ -134,9 +136,10 @@ function _updateNodeInfo(spinalNode, opcNode) {
     return spinalNode;
 }
 function _generateNodeAndRelation(node, values = {}) {
+    var _a;
     let element;
     let param = {
-        id: node.nodeId.toString(),
+        id: (_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString(),
         name: node.displayName,
         path: (0, utils_1.normalizePath)(node.path || ""),
         displayName: node.displayName || node.browseName,
@@ -164,17 +167,17 @@ function _generateNodeAndRelation(node, values = {}) {
     return { node: spinalNode, relation: _getNodeRelationName(param.type), alreadyExist: false };
 }
 function _generateDevice(node) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g;
     let param = {
-        id: node.nodeId.toString(),
+        id: (_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString(),
         name: node.displayName,
         type: spinal_model_bmsnetwork_1.SpinalBmsDevice.nodeTypeName,
         path: node.path,
         nodeTypeName: spinal_model_bmsnetwork_1.SpinalBmsDevice.nodeTypeName,
         server: {
-            address: (_a = node.server) === null || _a === void 0 ? void 0 : _a.address,
-            port: (_b = node.server) === null || _b === void 0 ? void 0 : _b.port,
-            endpoint: ((_c = node.server) === null || _c === void 0 ? void 0 : _c.endpoint) || "",
+            address: (_b = node.server) === null || _b === void 0 ? void 0 : _b.address,
+            port: (_c = node.server) === null || _c === void 0 ? void 0 : _c.port,
+            endpoint: ((_d = node.server) === null || _d === void 0 ? void 0 : _d.endpoint) || "",
         },
         displayName: node === null || node === void 0 ? void 0 : node.displayName,
         browseName: node === null || node === void 0 ? void 0 : node.browseName,
@@ -187,9 +190,9 @@ function _generateDevice(node) {
         browseName: element.browseName || "",
         path: element.path,
         server: {
-            address: (_d = node.server) === null || _d === void 0 ? void 0 : _d.address,
-            port: (_e = node.server) === null || _e === void 0 ? void 0 : _e.port,
-            endpoint: ((_f = node.server) === null || _f === void 0 ? void 0 : _f.endpoint) || "",
+            address: (_e = node.server) === null || _e === void 0 ? void 0 : _e.address,
+            port: (_f = node.server) === null || _f === void 0 ? void 0 : _f.port,
+            endpoint: ((_g = node.server) === null || _g === void 0 ? void 0 : _g.endpoint) || "",
         },
     });
     return { node: spinalNode, relation: _getNodeRelationName(param.type), alreadyExist: false };

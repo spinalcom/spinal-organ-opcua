@@ -167,7 +167,7 @@ class SpinalDevice extends events_1.EventEmitter {
         });
     }
     _updateNodeInfo(opcNode, spinalNode) {
-        var _a, _b, _c, _d, _e, _f, _g, _h;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _j;
         return __awaiter(this, void 0, void 0, function* () {
             if (opcNode === null || opcNode === void 0 ? void 0 : opcNode.displayName) {
                 const name = opcNode.displayName || opcNode.browseName;
@@ -179,7 +179,7 @@ class SpinalDevice extends events_1.EventEmitter {
                 (_f = (_e = spinalNode.info) === null || _e === void 0 ? void 0 : _e.browseName) === null || _f === void 0 ? void 0 : _f.set(name);
             }
             if (opcNode === null || opcNode === void 0 ? void 0 : opcNode.nodeId) {
-                (_h = (_g = spinalNode.info) === null || _g === void 0 ? void 0 : _g.idNetwork) === null || _h === void 0 ? void 0 : _h.set(opcNode.nodeId.toString());
+                (_h = (_g = spinalNode.info) === null || _g === void 0 ? void 0 : _g.idNetwork) === null || _h === void 0 ? void 0 : _h.set((_j = opcNode === null || opcNode === void 0 ? void 0 : opcNode.nodeId) === null || _j === void 0 ? void 0 : _j.toString());
             }
         });
     }

@@ -241,7 +241,7 @@ class SpinalDiscover extends EventEmitter {
 
 				const deviceData = gatewayData.find((el: { node: IOPCNode }) => {
 					const key = getNodeKey(nodeTocreate);
-					return normalizePath(el.node.path || "") === key || el.node.nodeId.toString() === key;
+					return normalizePath(el.node.path || "") === key || el?.node?.nodeId?.toString() === key;
 				});
 
 				if (!deviceData) continue;

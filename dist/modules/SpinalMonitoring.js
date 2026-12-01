@@ -281,6 +281,7 @@ class SpinalMonitoring {
         });
     }
     _getVariablesValues(endpointUrl, variableNodes) {
+        var _a;
         return __awaiter(this, void 0, void 0, function* () {
             try {
                 if (!Array.isArray(variableNodes))
@@ -288,13 +289,13 @@ class SpinalMonitoring {
                 const opcuaService = OPCUAFactory_1.default.getOPCUAInstance(endpointUrl);
                 yield opcuaService.checkAndReestablishConnection();
                 const { values, invalidNodeIds } = yield opcuaService.readNodeValueWithInvalidNodeIds(variableNodes);
-                const staleNodes = variableNodes.filter((node) => invalidNodeIds.has(node.nodeId.toString()));
+                const staleNodes = variableNodes.filter((node) => { var _a; return invalidNodeIds.has((_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString()); });
                 const refreshedNodes = staleNodes.length ? yield opcuaService.getNodesNewInfoByPath(staleNodes) : [];
                 const refreshedByKey = new Map(refreshedNodes.map((node) => [(0, utils_1.getNodeKey)(node), node]));
                 const result = [];
                 for (let index = 0; index < variableNodes.length; index++) {
                     const node = variableNodes[index];
-                    if (invalidNodeIds.has(node.nodeId.toString())) {
+                    if (invalidNodeIds.has((_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString())) {
                         const refreshedNode = refreshedByKey.get((0, utils_1.getNodeKey)(node));
                         if (refreshedNode)
                             result.push(refreshedNode);
@@ -328,7 +329,7 @@ class SpinalMonitoring {
                 yield spinalDevice.updateEndpoints(opcNodes, isCov); // update the endpoints node with the new values (name, path, value)
                 // // get new ids from opcNodes and save the path to be able to retrieve it later
                 // const ids = opcNodes.map((el) => {
-                //     const nodeId = el.nodeId.toString();
+                //     const nodeId = el?.nodeId?.toString();
                 //     idsToPaths[nodeId] = normalizePath(el.path || "") || nodeId; // save the path to be able to retrieve it later
                 //     return nodeId;
                 // });
@@ -338,7 +339,8 @@ class SpinalMonitoring {
                 const chunked = lodash.chunk(opcNodes, 100);
                 for (const itemsChunked of chunked) {
                     yield opcuaService.monitorItem(itemsChunked, (node, dataValue) => this._monitorCallback(node, dataValue, spinalDevice, isCov), false, (monitorItem) => {
-                        const nodeId = monitorItem.itemToMonitor.nodeId.toString();
+                        var _a, _b;
+                        const nodeId = (_b = (_a = monitorItem === null || monitorItem === void 0 ? void 0 : monitorItem.itemToMonitor) === null || _a === void 0 ? void 0 : _a.nodeId) === null || _b === void 0 ? void 0 : _b.toString();
                         const monitoredItems = this.covItemToMonitoring.get(spinalDevice.deviceInfo.id) || new Map();
                         monitoredItems.set(nodeId, monitorItem);
                         this.covItemToMonitoring.set(spinalDevice.deviceInfo.id, monitoredItems);
@@ -351,13 +353,13 @@ class SpinalMonitoring {
         });
     }
     _monitorCallback(node, dataValue, spinalDevice, isCov) {
-        var _a;
+        var _a, _b;
         if (!dataValue || typeof (dataValue === null || dataValue === void 0 ? void 0 : dataValue.value) == "undefined")
             return;
         // const value = ["string", "number", "boolean"].includes(typeof dataValue?.value) ? dataValue?.value : null;
         const value = (_a = dataValue === null || dataValue === void 0 ? void 0 : dataValue.value) !== null && _a !== void 0 ? _a : null;
         const nodePath = (0, utils_1.getNodeKey)(node);
-        const nodeId = node.nodeId.toString();
+        const nodeId = (_b = node === null || node === void 0 ? void 0 : node.nodeId) === null || _b === void 0 ? void 0 : _b.toString();
         displayLog_1.default.log(`[COV] - receive COV notif from OPCUA server: ${nodePath} change event ${value}`);
         spinalDevice.updateEndpoints([{ path: nodePath, nodeId: (0, node_opcua_1.coerceNodeId)(nodeId), value: { value: value, dataType: typeof value } }], isCov);
     }

@@ -311,14 +311,14 @@ class SpinalMonitoring {
 			await opcuaService.checkAndReestablishConnection();
 
 			const { values, invalidNodeIds } = await opcuaService.readNodeValueWithInvalidNodeIds(variableNodes);
-			const staleNodes = variableNodes.filter((node) => invalidNodeIds.has(node.nodeId.toString()));
+			const staleNodes = variableNodes.filter((node) => invalidNodeIds.has(node?.nodeId?.toString()));
 			const refreshedNodes = staleNodes.length ? await opcuaService.getNodesNewInfoByPath(staleNodes) : [];
 			const refreshedByKey = new Map(refreshedNodes.map((node) => [getNodeKey(node), node]));
 
 			const result: IOPCNode[] = [];
 			for (let index = 0; index < variableNodes.length; index++) {
 				const node = variableNodes[index];
-				if (invalidNodeIds.has(node.nodeId.toString())) {
+				if (invalidNodeIds.has(node?.nodeId?.toString())) {
 					const refreshedNode = refreshedByKey.get(getNodeKey(node));
 					if (refreshedNode) result.push(refreshedNode);
 				} else {
@@ -353,7 +353,7 @@ class SpinalMonitoring {
 
 			// // get new ids from opcNodes and save the path to be able to retrieve it later
 			// const ids = opcNodes.map((el) => {
-			//     const nodeId = el.nodeId.toString();
+			//     const nodeId = el?.nodeId?.toString();
 			//     idsToPaths[nodeId] = normalizePath(el.path || "") || nodeId; // save the path to be able to retrieve it later
 			//     return nodeId;
 			// });
@@ -370,7 +370,7 @@ class SpinalMonitoring {
 					(node, dataValue) => this._monitorCallback(node, dataValue, spinalDevice, isCov),
 					false,
 					(monitorItem) => {
-						const nodeId = monitorItem.itemToMonitor.nodeId.toString();
+						const nodeId = monitorItem?.itemToMonitor?.nodeId?.toString();
 						const monitoredItems = this.covItemToMonitoring.get(spinalDevice.deviceInfo.id) || new Map();
 						monitoredItems.set(nodeId, monitorItem);
 						this.covItemToMonitoring.set(spinalDevice.deviceInfo.id, monitoredItems);
@@ -387,7 +387,7 @@ class SpinalMonitoring {
 		// const value = ["string", "number", "boolean"].includes(typeof dataValue?.value) ? dataValue?.value : null;
 		const value = dataValue?.value ?? null;
 		const nodePath = getNodeKey(node);
-		const nodeId = node.nodeId.toString();
+		const nodeId = node?.nodeId?.toString();
 
 		spinalLog.log(`[COV] - receive COV notif from OPCUA server: ${nodePath} change event ${value}`);
 

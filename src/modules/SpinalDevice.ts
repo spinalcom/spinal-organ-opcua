@@ -191,7 +191,7 @@ export class SpinalDevice extends EventEmitter {
 		}
 
 		if (opcNode?.nodeId) {
-			spinalNode.info?.idNetwork?.set(opcNode.nodeId.toString());
+			spinalNode.info?.idNetwork?.set(opcNode?.nodeId?.toString());
 		}
 	}
 
