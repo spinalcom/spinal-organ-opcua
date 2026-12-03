@@ -4,8 +4,11 @@ exports.OPCUAFactory = void 0;
 const OPCUAService_1 = require("./OPCUAService");
 class OPCUAFactory {
     static getOPCUAInstance(url, model) {
-        if (this.services[url])
+        if (this.services[url]) {
+            if (model)
+                this.services[url].setDiscoverModel(model);
             return this.services[url];
+        }
         const opcuaService = new OPCUAService_1.default(url, model);
         this.services[url] = opcuaService;
         return opcuaService;

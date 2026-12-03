@@ -58,19 +58,20 @@ function _transformTreeToGraphRecursively(context, opcNode, nodesAlreadyCreated,
     });
 }
 exports._transformTreeToGraphRecursively = _transformTreeToGraphRecursively;
-function createDeviceIndexKey(address, port, nodeKey) {
-    return JSON.stringify([address, String(port), nodeKey]);
+function createDeviceIndexKey(address, port, endpoint, nodeKey) {
+    return JSON.stringify([address.trim().toLowerCase(), String(port), (0, utils_1.normalizePath)(`/${endpoint || ""}`), nodeKey]);
 }
 function createExistingDeviceIndex(devices) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e, _f, _g;
     const index = new Map();
     for (const device of devices) {
         const address = (_b = (_a = device.info.server) === null || _a === void 0 ? void 0 : _a.address) === null || _b === void 0 ? void 0 : _b.get();
         const port = (_d = (_c = device.info.server) === null || _c === void 0 ? void 0 : _c.port) === null || _d === void 0 ? void 0 : _d.get();
+        const endpoint = ((_g = (_f = (_e = device.info.server) === null || _e === void 0 ? void 0 : _e.endpoint) === null || _f === void 0 ? void 0 : _f.get) === null || _g === void 0 ? void 0 : _g.call(_f)) || "";
         const key = (0, utils_1.getNodeKey)(device.info.get());
         if (address == null || port == null || !key)
             continue;
-        index.set(createDeviceIndexKey(address, port, key), device);
+        index.set(createDeviceIndexKey(address, port, endpoint, key), device);
     }
     return index;
 }
@@ -82,10 +83,11 @@ function getNodeAlreadyCreated(context, network, opcNode, deviceIndex) {
         const serverInfo = opcNode.server;
         const address = serverInfo === null || serverInfo === void 0 ? void 0 : serverInfo.address;
         const port = serverInfo === null || serverInfo === void 0 ? void 0 : serverInfo.port;
+        const endpoint = (serverInfo === null || serverInfo === void 0 ? void 0 : serverInfo.endpoint) || "";
         if (address == null || port == null)
             return {};
         const pathKey = (0, utils_1.normalizePath)(opcNode.path || "");
-        const device = index.get(createDeviceIndexKey(address, port, pathKey)) || index.get(createDeviceIndexKey(address, port, (_a = opcNode === null || opcNode === void 0 ? void 0 : opcNode.nodeId) === null || _a === void 0 ? void 0 : _a.toString()));
+        const device = index.get(createDeviceIndexKey(address, port, endpoint, pathKey)) || index.get(createDeviceIndexKey(address, port, endpoint, (_a = opcNode === null || opcNode === void 0 ? void 0 : opcNode.nodeId) === null || _a === void 0 ? void 0 : _a.toString()));
         if (!device)
             return {}; // If no device found, return an empty object
         const info = device.info.get();

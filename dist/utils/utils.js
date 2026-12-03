@@ -9,12 +9,11 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isNumericDataType = exports.executeConcurrently = exports.getNodeKey = exports.normalizePath = exports.discoverIsCancelled = exports.coerceStringToDataType = exports.coerceFunc = exports.coerceNoop = exports.coerceNumberR = exports.coerceNumber = exports.coerceBoolean = exports.convertSpinalNodeToOPCNode = exports.convertToBrowseDescription = exports.getConfig = void 0;
+exports.isNumericDataType = exports.executeConcurrently = exports.getNodeKey = exports.getDiscoveryCacheKey = exports.normalizePath = exports.discoverIsCancelled = exports.coerceStringToDataType = exports.coerceFunc = exports.coerceNoop = exports.coerceNumberR = exports.coerceNumber = exports.coerceBoolean = exports.convertSpinalNodeToOPCNode = exports.convertToBrowseDescription = exports.getConfig = void 0;
 const node_opcua_1 = require("node-opcua");
 const path = require("path");
 const dotenv_1 = require("dotenv");
 const spinal_model_opcua_1 = require("spinal-model-opcua");
-const lodash = require("lodash");
 (0, dotenv_1.config)({ path: path.resolve(__dirname, "../../.env"), override: true });
 function getConfig() {
     return {
@@ -115,6 +114,10 @@ function normalizePath(nodePath) {
     return protocol + nodePath;
 }
 exports.normalizePath = normalizePath;
+function getDiscoveryCacheKey(endpointUrl, entryPointPath) {
+    return JSON.stringify([normalizePath(endpointUrl), normalizePath(`/${entryPointPath || "Objects"}`)]);
+}
+exports.getDiscoveryCacheKey = getDiscoveryCacheKey;
 function getNodeKey(opcNode) {
     var _a, _b;
     return normalizePath(opcNode.path || "") || ((_a = opcNode.nodeId) === null || _a === void 0 ? void 0 : _a.toString()) || ((_b = opcNode.idNetwork) === null || _b === void 0 ? void 0 : _b.toString()) || "";
@@ -122,11 +125,22 @@ function getNodeKey(opcNode) {
 exports.getNodeKey = getNodeKey;
 function executeConcurrently(list, fn, concurrencyLimit = 10) {
     return __awaiter(this, void 0, void 0, function* () {
-        const results = [];
-        const chunks = lodash.chunk(list, concurrencyLimit);
-        for (const chunk of chunks) {
-            results.push(...(yield Promise.all(chunk.map(fn))));
-        }
+        if (list.length === 0)
+            return [];
+        const results = new Array(list.length);
+        const workerCount = Math.min(list.length, Math.max(1, Math.floor(concurrencyLimit)));
+        let nextIndex = 0;
+        // A worker pool starts the next item as soon as one finishes. Unlike fixed
+        // chunks, one slow request no longer holds back all following work.
+        const workers = Array.from({ length: workerCount }, () => __awaiter(this, void 0, void 0, function* () {
+            while (true) {
+                const index = nextIndex++;
+                if (index >= list.length)
+                    return;
+                results[index] = yield fn(list[index]);
+            }
+        }));
+        yield Promise.all(workers);
         return results;
     });
 }

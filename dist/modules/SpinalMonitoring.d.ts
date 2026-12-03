@@ -6,17 +6,18 @@ declare class SpinalMonitoring {
     private priorityQueue;
     private isProcessing;
     private intervalTimesMap;
-    private readonly initConcurrency;
-    private initializedMap;
     private spinalDevicesStore;
     private idNetworkToSpinalDevice;
     private spinalNetworkUtils;
     private covItemToMonitoring;
     private monitoringMapQueue;
+    private initializationPromise?;
+    private scheduledIntervals;
     constructor();
     addToDeviceToMonitorQueue(spinalListenerModel: SpinalOPCUAListener): Promise<void>;
     init(): void;
     startDeviceInitialisation(): Promise<void>;
+    private _drainDeviceInitialisation;
     initAllListenersModels(spinalListenerModels: SpinalOPCUAListener[]): Promise<SpinalDevice[]>;
     startMonitoring(): Promise<void>;
     updateData(data: {

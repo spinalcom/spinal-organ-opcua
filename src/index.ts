@@ -32,13 +32,17 @@ spinalConnectorService
 
 		if (alreadyExists) {
 			const { valid, message } = await organModel.checkOrganDataValidity();
-			console.log(valid, message);
+			if (valid) console.log("Organ data is valid and compatible, no need to clear");
+
 			if (!valid) {
 				const clear = process.env.CLEAR_ORGAN_IF_NOT_COMPATIBLE == "1" || process.env.CLEAR_ORGAN_IF_NOT_COMPATIBLE == "true";
 
 				// if the organ is not compatible and the clear flag is not set, throw an error
-				if (!clear) throw new Error(message);
+				if (!clear) {
+					throw new Error("Organ data is not compatible and clear flag is not set");
+				}
 
+				spinalLog.log("Organ data is not compatible, clearing organ...");
 				await clearOrganModel(organModel);
 			}
 		}

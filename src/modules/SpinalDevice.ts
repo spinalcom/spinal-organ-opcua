@@ -54,6 +54,8 @@ export class SpinalDevice extends EventEmitter {
 	private endpoints: { [key: string]: SpinalNode } = {};
 	private _browseHistoryQueue: SpinalNode[] = []; // Queue for breadth-first traversal of the node tree
 	private _updateQueue: { nodes: IOPCNode[]; isCov: boolean; date: number }[] = []; // Queue for nodes that need to be updated
+	private initPromise?: Promise<SpinalNode[] | undefined>;
+	private readonly spinalServiceTimeseries = new SpinalServiceTimeseries();
 
 	constructor(server: IServer, context: SpinalContext, network: SpinalNode, device: SpinalNode, spinalListenerModel: SpinalOPCUAListener, profileId: string) {
 		super();
@@ -71,21 +73,29 @@ export class SpinalDevice extends EventEmitter {
 	}
 
 	public async init() {
-		try {
-			spinalLog.log(`[SpinalDevice] - initializing device ${this.deviceInfo.name} with profile ${this.profileId}`);
+		if (this.isInit) return;
+		if (this.initPromise) return this.initPromise;
 
-			if (this.isInit) return;
+		this.initPromise = (async () => {
+			try {
+				spinalLog.log(`[SpinalDevice] - initializing device ${this.deviceInfo.name} with profile ${this.profileId}`);
 
-			this._checkInitAndUpdate();
+				this._checkInitAndUpdate();
 
-			const result = await this._collectGraphData();
-			this.isInit = true;
+				const result = await this._collectGraphData();
+				this.isInit = true;
 
-			spinalLog.log(`[SpinalDevice] - device ${this.deviceInfo.name} initialized with ${Object.keys(this.endpoints).length} endpoints`);
-			return result;
-		} catch (error: Error | any) {
-			spinalLog.error(`[SpinalDevice] - failed to init device ${this.deviceInfo.name} due to error: ${error.message}`);
-		}
+				spinalLog.log(`[SpinalDevice] - device ${this.deviceInfo.name} initialized with ${Object.keys(this.endpoints).length} endpoints`);
+				return result;
+			} catch (error: Error | any) {
+				spinalLog.error(`[SpinalDevice] - failed to init device ${this.deviceInfo.name} due to error: ${error.message}`);
+				return undefined;
+			} finally {
+				this.initPromise = undefined;
+			}
+		})();
+
+		return this.initPromise;
 	}
 
 	public updateEndpoints(nodes: IOPCNode[], isCov: boolean = false) {
@@ -170,12 +180,11 @@ export class SpinalDevice extends EventEmitter {
 	}
 
 	private async _saveTimeSeries(endpointNode: SpinalNode, value: any, date: number | null = null) {
-		const spinalServiceTimeseries = new SpinalServiceTimeseries();
 		SpinalGraphService._addNode(endpointNode);
 
-		if (!date) return spinalServiceTimeseries.pushFromEndpoint(endpointNode.getId().get(), value);
+		if (!date) return this.spinalServiceTimeseries.pushFromEndpoint(endpointNode.getId().get(), value);
 
-		return spinalServiceTimeseries.insertFromEndpoint(endpointNode.getId().get(), value, date);
+		return this.spinalServiceTimeseries.insertFromEndpoint(endpointNode.getId().get(), value, date);
 	}
 
 	private async _updateNodeInfo(opcNode: IOPCNode, spinalNode: SpinalNode) {

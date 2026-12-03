@@ -78,10 +78,14 @@ class SpinalDiscover extends events_1.EventEmitter {
         var _a, _b;
         return __awaiter(this, void 0, void 0, function* () {
             try {
-                const { failedServers, discovered } = yield this._fetchServerDiscovery(model);
-                yield this._retryFailedServerDiscovery(failedServers, model, discovered);
+                const { failedServers, discovered, connectionFailed } = yield this._fetchServerDiscovery(model);
+                const retryConnectionFailed = yield this._retryFailedServerDiscovery(failedServers, model, discovered);
                 if ((0, utils_1.discoverIsCancelled)(model))
                     return;
+                if (discovered.length === 0 && (connectionFailed || retryConnectionFailed)) {
+                    model.changeState(spinal_model_opcua_1.OPCUA_ORGAN_STATES.timeout);
+                    return;
+                }
                 if (discovered.length === 0)
                     throw "No Device found";
                 yield model.setTreeDiscovered({ nodeId: "root", displayName: "Root", children: discovered });
@@ -95,72 +99,120 @@ class SpinalDiscover extends events_1.EventEmitter {
             }
         });
     }
-    _retryFailedServerDiscovery(failedServers, model, discovered) {
+    _retryFailedServerDiscovery(failedPlans, model, discovered) {
         return __awaiter(this, void 0, void 0, function* () {
-            for (const server of failedServers) {
+            let connectionFailed = false;
+            yield (0, utils_1.executeConcurrently)(failedPlans, (plan) => __awaiter(this, void 0, void 0, function* () {
                 if ((0, utils_1.discoverIsCancelled)(model))
-                    break;
+                    return;
                 try {
-                    const tree = yield this._discoverDevice(server, model);
-                    if (!tree || !tree.children)
+                    const tree = yield this._discoverDevice(plan.gateway, model, plan.rootPath);
+                    if (!tree)
                         throw new Error("No tree discovered");
-                    discovered.push(...tree.children);
-                    const count = model.progress.finished.get();
-                    model.progress.finished.set(count + 1);
+                    discovered.push(tree);
+                    this._incrementProgress(model.progress.finished, plan.coveredGateways.length);
                 }
                 catch (error) {
-                    const gateway = server.get();
-                    displayLog_1.default.warn(`[${(0, Functions_1.getServerUrl)(gateway)}] sequential discovery retry failed: "${error instanceof Error ? error.message : String(error)}"`);
-                    const count = model.progress.failed.get();
-                    model.progress.failed.set(count + 1);
+                    if (error instanceof OPCUAService_1.OPCUAConnectionError)
+                        connectionFailed = true;
+                    displayLog_1.default.warn(`[${plan.url}] discovery retry failed for ${plan.rootPath}: "${error instanceof Error ? error.message : String(error)}"`);
+                    this._incrementProgress(model.progress.failed, plan.coveredGateways.length);
                 }
-            }
+            }), 3);
+            return connectionFailed;
         });
     }
     _fetchServerDiscovery(model) {
-        var _a;
         return __awaiter(this, void 0, void 0, function* () {
             const servers = model.network.gateways;
-            const discovered = [];
             const serverArr = Array.from(servers);
-            const promises = serverArr.map((server) => __awaiter(this, void 0, void 0, function* () {
-                const tree = yield this._discoverDevice(server, model);
-                if (!tree || !tree.children)
+            const plans = this._buildDiscoveryPlans(serverArr);
+            const discovered = [];
+            const promises = plans.map((plan) => __awaiter(this, void 0, void 0, function* () {
+                const tree = yield this._discoverDevice(plan.gateway, model, plan.rootPath);
+                if (!tree)
                     throw new Error("No tree discovered");
-                const count = model.progress.finished.get();
-                model.progress.finished.set(count + 1);
+                this._incrementProgress(model.progress.finished, plan.coveredGateways.length);
                 return tree;
             }));
             const parallelResults = yield Promise.allSettled(promises);
-            const failedServers = [];
+            const failedPlans = [];
+            let connectionFailed = false;
             for (let index = 0; index < parallelResults.length; index++) {
                 const result = parallelResults[index];
+                const plan = plans[index];
                 if (result.status === "fulfilled") {
-                    discovered.push(...((_a = result.value.children) !== null && _a !== void 0 ? _a : []));
+                    discovered.push(result.value);
                 }
                 else if (result.reason instanceof OPCUAService_1.OPCUAConnectionError) {
-                    const server = serverArr[index].get();
-                    displayLog_1.default.warn(`[${(0, Functions_1.getServerUrl)(server)}] connection failed; skipping sequential retry: "${result.reason.message}"`);
-                    const count = model.progress.failed.get();
-                    model.progress.failed.set(count + 1);
+                    connectionFailed = true;
+                    displayLog_1.default.warn(`[${plan.url}] connection failed for ${plan.rootPath}; skipping retry: "${result.reason.message}"`);
+                    this._incrementProgress(model.progress.failed, plan.coveredGateways.length);
                 }
                 else {
-                    failedServers.push(serverArr[index]);
-                    const server = serverArr[index].get();
-                    displayLog_1.default.warn(`[${(0, Functions_1.getServerUrl)(server)}] parallel discovery failed, will retry sequentially: "${result.reason instanceof Error ? result.reason.message : String(result.reason)}"`);
+                    failedPlans.push(plan);
+                    displayLog_1.default.warn(`[${plan.url}] discovery failed for ${plan.rootPath}, will retry: "${result.reason instanceof Error ? result.reason.message : String(result.reason)}"`);
                 }
             }
-            return { failedServers, discovered };
+            return { failedServers: failedPlans, discovered, connectionFailed };
         });
     }
-    _discoverDevice(gateway, model) {
+    _discoverDevice(gateway, model, rootPath) {
         return __awaiter(this, void 0, void 0, function* () {
             const server = gateway.get();
-            const discoverResult = yield this._getOPCUATree(server, model);
+            const discoverResult = yield this._getOPCUATree(server, model, rootPath);
             if (!discoverResult)
                 return;
             return discoverResult.tree;
         });
+    }
+    _buildDiscoveryPlans(gateways) {
+        const requests = gateways.map((gateway) => {
+            const server = gateway.get();
+            return {
+                gateway,
+                server,
+                url: (0, Functions_1.getServerUrl)(server),
+                rootPath: this._getRootPath(server),
+            };
+        });
+        requests.sort((a, b) => this._getPathParts(a.rootPath).length - this._getPathParts(b.rootPath).length);
+        const plans = [];
+        for (const request of requests) {
+            const coveringPlan = plans.find((plan) => plan.url === request.url && this._pathContains(plan.rootPath, request.rootPath));
+            if (coveringPlan) {
+                coveringPlan.coveredGateways.push(request.gateway);
+                displayLog_1.default.log(`[${request.url}] ${request.rootPath} is already covered by ${coveringPlan.rootPath}; duplicate traversal skipped`);
+                continue;
+            }
+            plans.push(Object.assign(Object.assign({}, request), { coveredGateways: [request.gateway] }));
+        }
+        return plans;
+    }
+    _getRootPath(server) {
+        const entryPoint = (0, utils_1.normalizePath)(`/${server.entryPoint || "Objects"}`);
+        const parts = this._getPathParts(entryPoint);
+        if (parts.length === 0)
+            return "/Objects";
+        const configuredDepth = server.depth == null || server.depth === "" ? -1 : Number(server.depth);
+        const requestedIndex = Number.isFinite(configuredDepth) ? Math.trunc(configuredDepth) : -1;
+        const rootIndex = requestedIndex === -1 ? parts.length - 1 : requestedIndex;
+        if (rootIndex < 0 || rootIndex >= parts.length) {
+            displayLog_1.default.warn(`[${(0, Functions_1.getServerUrl)(server)}] invalid depth ${server.depth}; using the last path segment`);
+            return `/${parts.join("/")}`;
+        }
+        return `/${parts.slice(0, rootIndex + 1).join("/")}`;
+    }
+    _getPathParts(path) {
+        return (0, utils_1.normalizePath)(path).split("/").filter(Boolean);
+    }
+    _pathContains(parentPath, childPath) {
+        const parent = (0, utils_1.normalizePath)(parentPath);
+        const child = (0, utils_1.normalizePath)(childPath);
+        return child === parent || child.startsWith(`${parent}/`);
+    }
+    _incrementProgress(counter, amount) {
+        counter.set(counter.get() + amount);
     }
     askToContinueDiscovery(model) {
         return new Promise((resolve, reject) => {
@@ -185,26 +237,23 @@ class SpinalDiscover extends events_1.EventEmitter {
     }
     // tryTree2 is used to try the second method to get the tree if the first one failed
     // private async _getOPCUATree(model: SpinalOPCUADiscoverModel, useLastResult: boolean, tryTree2: boolean = true) {
-    _getOPCUATree(server, model) {
+    _getOPCUATree(server, model, rootPath) {
         return __awaiter(this, void 0, void 0, function* () {
             const _url = (0, Functions_1.getServerUrl)(server);
+            const entryPointPath = rootPath || this._getRootPath(server);
+            const discoveryCacheKey = (0, utils_1.getDiscoveryCacheKey)(_url, entryPointPath);
             let useLastResult = (server === null || server === void 0 ? void 0 : server.useLastResult) || false;
-            if (useLastResult && !discoveringProcessStore_1.default.fileExist(_url))
+            if (useLastResult && !discoveringProcessStore_1.default.fileExist(discoveryCacheKey))
                 useLastResult = false;
-            let entryPointPath = (server === null || server === void 0 ? void 0 : server.entryPoint) || "";
             displayLog_1.default.log("discovering", server.address, useLastResult ? "using last result" : "starting from scratch");
             const opcuaService = OPCUAFactory_1.default.getOPCUAInstance(_url, model);
-            const options = { useLastResult, useBroadCast: true, entryPointPath };
-            let err;
+            const options = { useLastResult, useBroadCast: true, entryPointPath, connectionTimeoutMs: this._getDiscoveryConnectionTimeout() };
             return opcuaService
                 .getTree(options)
                 .then((result) => __awaiter(this, void 0, void 0, function* () {
                 if (!result || !result.tree || !result.tree.children)
                     throw new Error("No tree discovered");
-                result.tree.children.map((el) => {
-                    el.server = server;
-                    return el;
-                });
+                result.tree.server = server;
                 return result;
             }))
                 .catch((err) => __awaiter(this, void 0, void 0, function* () {
@@ -217,6 +266,10 @@ class SpinalDiscover extends events_1.EventEmitter {
                 // await opcuaService.disconnect();
             }));
         });
+    }
+    _getDiscoveryConnectionTimeout() {
+        const configuredTimeout = Number(process.env.OPCUA_DISCOVERY_CONNECTION_TIMEOUT_MS);
+        return Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 30000;
     }
     _createNetworkTreeInGraph(model) {
         return __awaiter(this, void 0, void 0, function* () {

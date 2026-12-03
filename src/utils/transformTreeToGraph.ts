@@ -51,8 +51,8 @@ export async function _transformTreeToGraphRecursively(context: SpinalContext, o
 	});
 }
 
-function createDeviceIndexKey(address: string, port: string | number, nodeKey: string): string {
-	return JSON.stringify([address, String(port), nodeKey]);
+function createDeviceIndexKey(address: string, port: string | number, endpoint: string, nodeKey: string): string {
+	return JSON.stringify([address.trim().toLowerCase(), String(port), normalizePath(`/${endpoint || ""}`), nodeKey]);
 }
 
 export function createExistingDeviceIndex(devices: SpinalNode[]): Map<string, SpinalNode> {
@@ -61,10 +61,11 @@ export function createExistingDeviceIndex(devices: SpinalNode[]): Map<string, Sp
 	for (const device of devices) {
 		const address = device.info.server?.address?.get();
 		const port = device.info.server?.port?.get();
+		const endpoint = device.info.server?.endpoint?.get?.() || "";
 		const key = getNodeKey(device.info.get());
 		if (address == null || port == null || !key) continue;
 
-		index.set(createDeviceIndexKey(address, port, key), device);
+		index.set(createDeviceIndexKey(address, port, endpoint, key), device);
 	}
 
 	return index;
@@ -76,10 +77,11 @@ export async function getNodeAlreadyCreated(context: SpinalContext, network: Spi
 	const serverInfo: IOPCNode["server"] = opcNode.server;
 	const address = serverInfo?.address;
 	const port = serverInfo?.port;
+	const endpoint = serverInfo?.endpoint || "";
 	if (address == null || port == null) return {};
 
 	const pathKey = normalizePath(opcNode.path || "");
-	const device = index.get(createDeviceIndexKey(address, port, pathKey)) || index.get(createDeviceIndexKey(address, port, opcNode?.nodeId?.toString()));
+	const device = index.get(createDeviceIndexKey(address, port, endpoint, pathKey)) || index.get(createDeviceIndexKey(address, port, endpoint, opcNode?.nodeId?.toString()));
 
 	if (!device) return {}; // If no device found, return an empty object
 	const info = device.info.get();

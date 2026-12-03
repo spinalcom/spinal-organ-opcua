@@ -21,6 +21,8 @@ export declare class SpinalDevice extends EventEmitter {
     private endpoints;
     private _browseHistoryQueue;
     private _updateQueue;
+    private initPromise?;
+    private readonly spinalServiceTimeseries;
     constructor(server: IServer, context: SpinalContext, network: SpinalNode, device: SpinalNode, spinalListenerModel: SpinalOPCUAListener, profileId: string);
     init(): Promise<SpinalNode<any>[]>;
     updateEndpoints(nodes: IOPCNode[], isCov?: boolean): Promise<void>;

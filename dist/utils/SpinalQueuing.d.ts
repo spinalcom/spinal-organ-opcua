@@ -12,6 +12,7 @@ export declare class SpinalQueuing extends EventEmitter {
     isProcessing: boolean;
     private debounceStart;
     constructor();
+    private static getDebounceDelay;
     addToQueue(obj: any): number;
     setQueue(queue: any[]): number;
     dequeue(): any;

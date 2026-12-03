@@ -11,16 +11,23 @@ import { getServerUrl, getVariablesList } from "../utils/Functions";
 import { getOrGenNetworkNode } from "../utils/addNetworkToGraph";
 import OPCUAService, { OPCUAConnectionError } from "../utils/OPCUAService";
 import discoveringStore from "../utils/discoveringProcessStore";
-import { discoverIsCancelled, executeConcurrently, getConfig, getNodeKey, normalizePath } from "../utils/utils";
+import { discoverIsCancelled, executeConcurrently, getConfig, getDiscoveryCacheKey, getNodeKey, normalizePath } from "../utils/utils";
 import { SpinalQueuing } from "../utils/SpinalQueuing";
 import { SpinalContext, SpinalNode } from "spinal-env-viewer-graph-service";
 import OPCUAFactory from "../utils/OPCUAFactory";
 import spinalLog from "../utils/displayLog";
-import { Model } from "spinal-core-connectorjs";
 
 // import * as testJSON from "./test.json";
 
 const userIdentity: UserIdentityInfo = { type: UserTokenType.Anonymous };
+
+interface IDiscoveryPlan {
+	gateway: spinal.Model;
+	server: IDiscoverGateway;
+	url: string;
+	rootPath: string;
+	coveredGateways: spinal.Model[];
+}
 
 class SpinalDiscover extends EventEmitter {
 	private _discoverQueue: SpinalQueuing = new SpinalQueuing();
@@ -79,11 +86,16 @@ class SpinalDiscover extends EventEmitter {
 
 	private async _discoverDevices(model: SpinalOPCUADiscoverModel) {
 		try {
-			const { failedServers, discovered }: { failedServers: spinal.Model[]; discovered: any[] } = await this._fetchServerDiscovery(model);
+			const { failedServers, discovered, connectionFailed } = await this._fetchServerDiscovery(model);
 
-			await this._retryFailedServerDiscovery(failedServers, model, discovered);
+			const retryConnectionFailed = await this._retryFailedServerDiscovery(failedServers, model, discovered);
 
 			if (discoverIsCancelled(model)) return;
+
+			if (discovered.length === 0 && (connectionFailed || retryConnectionFailed)) {
+				model.changeState(OPCUA_ORGAN_STATES.timeout);
+				return;
+			}
 
 			if (discovered.length === 0) throw "No Device found";
 
@@ -97,67 +109,125 @@ class SpinalDiscover extends EventEmitter {
 		}
 	}
 
-	private async _retryFailedServerDiscovery(failedServers: Model[], model: SpinalOPCUADiscoverModel, discovered: any[]) {
-		for (const server of failedServers) {
-			if (discoverIsCancelled(model)) break;
+	private async _retryFailedServerDiscovery(failedPlans: IDiscoveryPlan[], model: SpinalOPCUADiscoverModel, discovered: IOPCNode[]): Promise<boolean> {
+		let connectionFailed = false;
+		await executeConcurrently(failedPlans, async (plan) => {
+			if (discoverIsCancelled(model)) return;
 
 			try {
-				const tree = await this._discoverDevice(server, model);
-				if (!tree || !tree.children) throw new Error("No tree discovered");
+				const tree = await this._discoverDevice(plan.gateway, model, plan.rootPath);
+				if (!tree) throw new Error("No tree discovered");
 
-				discovered.push(...tree.children);
-				const count = model.progress.finished.get();
-				model.progress.finished.set(count + 1);
+				discovered.push(tree);
+				this._incrementProgress(model.progress.finished, plan.coveredGateways.length);
 			} catch (error) {
-				const gateway = server.get() as IServer;
-				spinalLog.warn(`[${getServerUrl(gateway)}] sequential discovery retry failed: "${error instanceof Error ? error.message : String(error)}"`);
-				const count = model.progress.failed.get();
-				model.progress.failed.set(count + 1);
+				if (error instanceof OPCUAConnectionError) connectionFailed = true;
+				spinalLog.warn(`[${plan.url}] discovery retry failed for ${plan.rootPath}: "${error instanceof Error ? error.message : String(error)}"`);
+				this._incrementProgress(model.progress.failed, plan.coveredGateways.length);
 			}
-		}
+		}, 3);
+		return connectionFailed;
 	}
 
 	private async _fetchServerDiscovery(model: SpinalOPCUADiscoverModel) {
 		const servers = model.network.gateways;
-		const discovered = [];
-
 		const serverArr: spinal.Model[] = Array.from(servers as ArrayLike<spinal.Model>);
+		const plans = this._buildDiscoveryPlans(serverArr);
+		const discovered: IOPCNode[] = [];
 
-		const promises = serverArr.map(async (server) => {
-			const tree = await this._discoverDevice(server, model);
-			if (!tree || !tree.children) throw new Error("No tree discovered");
-			const count = model.progress.finished.get();
-			model.progress.finished.set(count + 1);
+		const promises = plans.map(async (plan) => {
+			const tree = await this._discoverDevice(plan.gateway, model, plan.rootPath);
+			if (!tree) throw new Error("No tree discovered");
+			this._incrementProgress(model.progress.finished, plan.coveredGateways.length);
 			return tree;
 		});
 
 		const parallelResults = await Promise.allSettled(promises);
-		const failedServers: spinal.Model[] = [];
+		const failedPlans: IDiscoveryPlan[] = [];
+		let connectionFailed = false;
 
 		for (let index = 0; index < parallelResults.length; index++) {
 			const result = parallelResults[index];
+			const plan = plans[index];
 			if (result.status === "fulfilled") {
-				discovered.push(...(result.value.children ?? []));
+				discovered.push(result.value);
 			} else if (result.reason instanceof OPCUAConnectionError) {
-				const server = serverArr[index].get() as IServer;
-				spinalLog.warn(`[${getServerUrl(server)}] connection failed; skipping sequential retry: "${result.reason.message}"`);
-				const count = model.progress.failed.get();
-				model.progress.failed.set(count + 1);
+				connectionFailed = true;
+				spinalLog.warn(`[${plan.url}] connection failed for ${plan.rootPath}; skipping retry: "${result.reason.message}"`);
+				this._incrementProgress(model.progress.failed, plan.coveredGateways.length);
 			} else {
-				failedServers.push(serverArr[index]);
-				const server = serverArr[index].get() as IServer;
-				spinalLog.warn(`[${getServerUrl(server)}] parallel discovery failed, will retry sequentially: "${result.reason instanceof Error ? result.reason.message : String(result.reason)}"`);
+				failedPlans.push(plan);
+				spinalLog.warn(`[${plan.url}] discovery failed for ${plan.rootPath}, will retry: "${result.reason instanceof Error ? result.reason.message : String(result.reason)}"`);
 			}
 		}
-		return { failedServers, discovered };
+		return { failedServers: failedPlans, discovered, connectionFailed };
 	}
 
-	private async _discoverDevice(gateway: spinal.Model, model: SpinalOPCUADiscoverModel) {
+	private async _discoverDevice(gateway: spinal.Model, model: SpinalOPCUADiscoverModel, rootPath?: string) {
 		const server: IDiscoverGateway = gateway.get();
-		const discoverResult = await this._getOPCUATree(server, model);
+		const discoverResult = await this._getOPCUATree(server, model, rootPath);
 		if (!discoverResult) return;
 
 		return discoverResult.tree;
+	}
+
+	private _buildDiscoveryPlans(gateways: spinal.Model[]): IDiscoveryPlan[] {
+		const requests = gateways.map((gateway) => {
+			const server = gateway.get() as IDiscoverGateway;
+			return {
+				gateway,
+				server,
+				url: getServerUrl(server),
+				rootPath: this._getRootPath(server),
+			};
+		});
+
+		requests.sort((a, b) => this._getPathParts(a.rootPath).length - this._getPathParts(b.rootPath).length);
+		const plans: IDiscoveryPlan[] = [];
+
+		for (const request of requests) {
+			const coveringPlan = plans.find((plan) => plan.url === request.url && this._pathContains(plan.rootPath, request.rootPath));
+			if (coveringPlan) {
+				coveringPlan.coveredGateways.push(request.gateway);
+				spinalLog.log(`[${request.url}] ${request.rootPath} is already covered by ${coveringPlan.rootPath}; duplicate traversal skipped`);
+				continue;
+			}
+
+			plans.push({ ...request, coveredGateways: [request.gateway] });
+		}
+
+		return plans;
+	}
+
+	private _getRootPath(server: IDiscoverGateway): string {
+		const entryPoint = normalizePath(`/${server.entryPoint || "Objects"}`);
+		const parts = this._getPathParts(entryPoint);
+		if (parts.length === 0) return "/Objects";
+
+		const configuredDepth = server.depth == null || server.depth === "" ? -1 : Number(server.depth);
+		const requestedIndex = Number.isFinite(configuredDepth) ? Math.trunc(configuredDepth) : -1;
+		const rootIndex = requestedIndex === -1 ? parts.length - 1 : requestedIndex;
+
+		if (rootIndex < 0 || rootIndex >= parts.length) {
+			spinalLog.warn(`[${getServerUrl(server)}] invalid depth ${server.depth}; using the last path segment`);
+			return `/${parts.join("/")}`;
+		}
+
+		return `/${parts.slice(0, rootIndex + 1).join("/")}`;
+	}
+
+	private _getPathParts(path: string): string[] {
+		return normalizePath(path).split("/").filter(Boolean);
+	}
+
+	private _pathContains(parentPath: string, childPath: string): boolean {
+		const parent = normalizePath(parentPath);
+		const child = normalizePath(childPath);
+		return child === parent || child.startsWith(`${parent}/`);
+	}
+
+	private _incrementProgress(counter: { get(): number; set(value: number): void }, amount: number): void {
+		counter.set(counter.get() + amount);
 	}
 
 	private askToContinueDiscovery(model: SpinalOPCUADiscoverModel): Promise<boolean> {
@@ -185,29 +255,25 @@ class SpinalDiscover extends EventEmitter {
 
 	// tryTree2 is used to try the second method to get the tree if the first one failed
 	// private async _getOPCUATree(model: SpinalOPCUADiscoverModel, useLastResult: boolean, tryTree2: boolean = true) {
-	private async _getOPCUATree(server: IDiscoverGateway, model: SpinalOPCUADiscoverModel) {
+	private async _getOPCUATree(server: IDiscoverGateway, model: SpinalOPCUADiscoverModel, rootPath?: string) {
 		const _url = getServerUrl(server);
+		const entryPointPath = rootPath || this._getRootPath(server);
+		const discoveryCacheKey = getDiscoveryCacheKey(_url, entryPointPath);
 
 		let useLastResult = server?.useLastResult || false;
-		if (useLastResult && !discoveringStore.fileExist(_url)) useLastResult = false;
-
-		let entryPointPath = server?.entryPoint || "";
+		if (useLastResult && !discoveringStore.fileExist(discoveryCacheKey)) useLastResult = false;
 
 		spinalLog.log("discovering", server.address, useLastResult ? "using last result" : "starting from scratch");
 
 		const opcuaService: OPCUAService = OPCUAFactory.getOPCUAInstance(_url, model);
 
-		const options: ITreeOption = { useLastResult, useBroadCast: true, entryPointPath };
-		let err;
+		const options: ITreeOption = { useLastResult, useBroadCast: true, entryPointPath, connectionTimeoutMs: this._getDiscoveryConnectionTimeout() };
 		return opcuaService
 			.getTree(options)
 			.then(async (result) => {
 				if (!result || !result.tree || !result.tree.children) throw new Error("No tree discovered");
 
-				result.tree.children.map((el) => {
-					el.server = server;
-					return el;
-				});
+				result.tree.server = server;
 
 				return result;
 			})
@@ -220,6 +286,11 @@ class SpinalDiscover extends EventEmitter {
 				// Disable disconnect to keep the connection alive for future operations
 				// await opcuaService.disconnect();
 			});
+	}
+
+	private _getDiscoveryConnectionTimeout(): number {
+		const configuredTimeout = Number(process.env.OPCUA_DISCOVERY_CONNECTION_TIMEOUT_MS);
+		return Number.isFinite(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 30_000;
 	}
 
 	private async _createNetworkTreeInGraph(model: SpinalOPCUADiscoverModel) {

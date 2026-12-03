@@ -9,7 +9,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.OPCUAService = exports.OPCUAConnectionError = void 0;
+exports.OPCUAService = exports.OPCUAConnectionTimeoutError = exports.OPCUAConnectionError = void 0;
 const node_opcua_1 = require("node-opcua");
 const events_1 = require("events");
 const utils_1 = require("./utils");
@@ -35,6 +35,13 @@ class OPCUAConnectionError extends Error {
     }
 }
 exports.OPCUAConnectionError = OPCUAConnectionError;
+class OPCUAConnectionTimeoutError extends OPCUAConnectionError {
+    constructor(endpointUrl, timeoutMs) {
+        super(endpointUrl, `connection timed out after ${timeoutMs}ms`);
+        this.name = "OPCUAConnectionTimeoutError";
+    }
+}
+exports.OPCUAConnectionTimeoutError = OPCUAConnectionTimeoutError;
 class OPCUAService extends events_1.EventEmitter {
     constructor(url, model) {
         super();
@@ -42,10 +49,14 @@ class OPCUAService extends events_1.EventEmitter {
         this.verbose = false;
         this.endpointUrl = "";
         this.monitoredItemsData = [];
+        this.connectionAttemptId = 0;
         this.clientAlarms = new node_opcua_1.ClientAlarmList();
         this._discoverModel = undefined; // model used to save the discovering process in the spinal system, if provided in the constructor
         this.isVariable = OPCUAService.isVariable; // static method to check if a node is a variable
         this.endpointUrl = url;
+        this._discoverModel = model;
+    }
+    setDiscoverModel(model) {
         this._discoverModel = model;
     }
     //////////////////////////// Client connection management ////////////////////////////
@@ -87,13 +98,50 @@ class OPCUAService extends events_1.EventEmitter {
             displayLog_1.default.log(`[${this.endpointUrl}] connection reestablished; COV monitoring resumed`);
         });
     }
-    checkAndReestablishConnection(userIdentity) {
+    checkAndReestablishConnection(userIdentity, timeoutMs) {
         return __awaiter(this, void 0, void 0, function* () {
             if (this.client && this.session && this.subscription)
                 return;
-            this.client = yield this.createClient();
-            yield this.connect(userIdentity);
+            if (!this.connectionPromise) {
+                const attemptId = ++this.connectionAttemptId;
+                const connectionPromise = (() => __awaiter(this, void 0, void 0, function* () {
+                    this.client = yield this.createClient();
+                    yield this.connect(userIdentity, attemptId);
+                }))();
+                this.connectionPromise = connectionPromise;
+                const clearConnectionPromise = () => {
+                    if (this.connectionPromise === connectionPromise)
+                        this.connectionPromise = undefined;
+                };
+                connectionPromise.then(clearConnectionPromise, clearConnectionPromise);
+            }
+            const connectionPromise = this.connectionPromise;
+            if (!connectionPromise)
+                return;
+            if (!timeoutMs || timeoutMs <= 0)
+                return connectionPromise;
+            return this._waitForConnectionWithTimeout(connectionPromise, this.connectionAttemptId, timeoutMs);
         });
+    }
+    _waitForConnectionWithTimeout(connectionPromise, attemptId, timeoutMs) {
+        let timer;
+        const timeoutPromise = new Promise((_resolve, reject) => {
+            timer = setTimeout(() => {
+                if (attemptId !== this.connectionAttemptId)
+                    return;
+                const client = this.client;
+                this.connectionAttemptId++;
+                this.subscription = undefined;
+                this.session = undefined;
+                this.client = undefined;
+                this.connectionPromise = undefined;
+                this.maxNodesPerRead = undefined;
+                if (client)
+                    void client.disconnect().catch(() => undefined);
+                reject(new OPCUAConnectionTimeoutError(this.endpointUrl, timeoutMs));
+            }, timeoutMs);
+        });
+        return Promise.race([connectionPromise, timeoutPromise]).finally(() => clearTimeout(timer));
     }
     disconnect() {
         return __awaiter(this, void 0, void 0, function* () {
@@ -102,6 +150,9 @@ class OPCUAService extends events_1.EventEmitter {
             this.subscription = undefined;
             this.session = undefined;
             this.client = undefined;
+            this.connectionPromise = undefined;
+            this.maxNodesPerRead = undefined;
+            this.connectionAttemptId++;
             try {
                 if (session)
                     yield session.close();
@@ -158,18 +209,27 @@ class OPCUAService extends events_1.EventEmitter {
             }
         });
     }
-    connect(userIdentity) {
+    connect(userIdentity, attemptId = this.connectionAttemptId) {
         return __awaiter(this, void 0, void 0, function* () {
             try {
                 this.userIdentity = userIdentity || { type: node_opcua_1.UserTokenType.Anonymous };
                 if (!this.client)
                     this.client = yield this.createClient();
-                yield this.client.connect(this.endpointUrl);
+                const client = this.client;
+                yield client.connect(this.endpointUrl);
+                if (attemptId !== this.connectionAttemptId || this.client !== client)
+                    throw new Error("connection attempt cancelled");
                 this.session = yield this._createSession();
+                if (attemptId !== this.connectionAttemptId || this.client !== client)
+                    throw new Error("connection attempt cancelled");
                 this.subscription = yield this.createSubscription();
+                if (attemptId !== this.connectionAttemptId || this.client !== client)
+                    throw new Error("connection attempt cancelled");
                 yield this._restoreCovMonitoring();
             }
             catch (error) {
+                if (error instanceof OPCUAConnectionTimeoutError)
+                    throw error;
                 throw new OPCUAConnectionError(this.endpointUrl, error);
             }
         });
@@ -192,9 +252,13 @@ class OPCUAService extends events_1.EventEmitter {
     ///////////////////////////////////////////////////////////////////////////
     getTree(options = { useLastResult: false, useBroadCast: true, entryPointPath: "" }) {
         return __awaiter(this, void 0, void 0, function* () {
-            yield this.checkAndReestablishConnection(userIdentity);
+            yield this.checkAndReestablishConnection(userIdentity, options.connectionTimeoutMs);
+            // Keep the model local: another discovery may reuse this gateway service
+            // while this traversal is still running.
+            const discoverModel = this._discoverModel;
+            const discoveryCacheKey = (0, utils_1.getDiscoveryCacheKey)(this.endpointUrl, options.entryPointPath);
             // get the queue and nodesObj from the last discover or create a new one
-            let { nodesObj, queue, browseMode } = yield this._getDiscoverStarterData(options.entryPointPath, options.useLastResult);
+            let { nodesObj, queue, browseMode } = yield this._getDiscoverStarterData(options.entryPointPath, options.useLastResult, discoveryCacheKey);
             const queuedNodeIds = new Set();
             // Initialize the queuedNodeIds set with the nodeIds already in the queue to avoid duplicates
             queue = queue.filter((node) => {
@@ -208,7 +272,7 @@ class OPCUAService extends events_1.EventEmitter {
             let { maxBrowseBatchSize, batchesSinceCheckpoint } = yield this._fetchBatchingLimits(options, queue);
             let browseBatchSize = Math.min(INITIAL_DISCOVER_BATCH_SIZE, maxBrowseBatchSize);
             displayLog_1.default.log(`browsing ${this.endpointUrl} using "${browseMode}" , it may take a long time...`);
-            while (queue.length && !(0, utils_1.discoverIsCancelled)(this._discoverModel)) {
+            while (queue.length && !(0, utils_1.discoverIsCancelled)(discoverModel)) {
                 let discoverState = null;
                 let _error = null;
                 const chunked = options.useBroadCast ? queue.splice(0, browseBatchSize) : [queue.shift()];
@@ -240,15 +304,15 @@ class OPCUAService extends events_1.EventEmitter {
                     discoverState = spinal_model_opcua_1.OPCUA_ORGAN_STATES.discovered; // if the queue is empty, set the state to discovered
                 batchesSinceCheckpoint++;
                 if (_error || queue.length === 0 || batchesSinceCheckpoint >= DISCOVER_CHECKPOINT_BATCH_COUNT) {
-                    yield discoveringProcessStore_1.default.saveProgress(this.endpointUrl, nodesObj, queue, discoverState);
+                    yield discoveringProcessStore_1.default.saveProgress(discoveryCacheKey, nodesObj, queue, discoverState);
                     batchesSinceCheckpoint = 0;
                 }
                 if (_error)
                     throw _error; // if an error occurs, throw it to stop the process
             }
             // if the discovering process is interrupted by user, stop the process
-            if ((0, utils_1.discoverIsCancelled)(this._discoverModel)) {
-                yield discoveringProcessStore_1.default.saveProgress(this.endpointUrl, nodesObj, queue, spinal_model_opcua_1.OPCUA_ORGAN_STATES.cancelled);
+            if ((0, utils_1.discoverIsCancelled)(discoverModel)) {
+                yield discoveringProcessStore_1.default.saveProgress(discoveryCacheKey, nodesObj, queue, spinal_model_opcua_1.OPCUA_ORGAN_STATES.cancelled);
                 return;
             }
             const { tree, variables } = yield this._convertObjToTree(options.entryPointPath, nodesObj);
@@ -433,8 +497,10 @@ class OPCUAService extends events_1.EventEmitter {
                 throw constants_1.noSubscriptionError;
             nodes = Array.isArray(nodes) ? nodes : [nodes];
             const { numericNodes, nonNumericNodes, nodeIdToNodeObj } = this._splitNumericAndNonNumericNodes(nodes);
-            yield this._monitorNodeGroup(numericNodes, callback, nodeIdToNodeObj, true, onMonitorItem);
-            yield this._monitorNodeGroup(nonNumericNodes, callback, nodeIdToNodeObj, false, onMonitorItem);
+            yield Promise.all([
+                this._monitorNodeGroup(numericNodes, callback, nodeIdToNodeObj, true, onMonitorItem),
+                this._monitorNodeGroup(nonNumericNodes, callback, nodeIdToNodeObj, false, onMonitorItem),
+            ]);
             if (!isReconnection)
                 this.monitoredItemsData.push({ nodes: [...nodes], callback, onMonitorItem });
         });
@@ -673,7 +739,7 @@ class OPCUAService extends events_1.EventEmitter {
             return null;
         });
     }
-    _getDiscoverStarterData(entryPointPath, useLastResult) {
+    _getDiscoverStarterData(entryPointPath, useLastResult, discoveryCacheKey) {
         var _a;
         return __awaiter(this, void 0, void 0, function* () {
             let queue, nodesObj;
@@ -681,7 +747,7 @@ class OPCUAService extends events_1.EventEmitter {
             try {
                 if (!useLastResult)
                     throw new Error("no last result"); // throw error to force new browsing
-                const data = yield discoveringProcessStore_1.default.getProgress(this.endpointUrl); // get the last discover data from the store
+                const data = yield discoveringProcessStore_1.default.getProgress(discoveryCacheKey); // get the last discover data from the store
                 nodesObj = data.nodesObj;
                 queue = data.queue;
             }

@@ -26,13 +26,12 @@ class SpinalMonitoring {
         this.priorityQueue = new priority_queue_1.MinPriorityQueue();
         this.isProcessing = false;
         this.intervalTimesMap = new Map();
-        this.initConcurrency = 10;
-        this.initializedMap = new Map();
         this.spinalDevicesStore = new Map();
         this.idNetworkToSpinalDevice = new Map();
         this.spinalNetworkUtils = SpinalNetworkUtils_1.SpinalNetworkUtils.getInstance();
         this.covItemToMonitoring = new Map();
         this.monitoringMapQueue = new SpinalQueuing_1.SpinalQueuing();
+        this.scheduledIntervals = new Set();
     }
     addToDeviceToMonitorQueue(spinalListenerModel) {
         return __awaiter(this, void 0, void 0, function* () {
@@ -45,14 +44,26 @@ class SpinalMonitoring {
     }
     startDeviceInitialisation() {
         return __awaiter(this, void 0, void 0, function* () {
-            const modelInQueue = this.devicesToMonitorQueue.getQueue(); // get all models as array
-            this.devicesToMonitorQueue.refresh(); // clear the queue
-            displayLog_1.default.log(`${modelInQueue.length} devices found, start formatting and binding`);
-            const devices = yield this.initAllListenersModels(modelInQueue);
-            yield this._bindDevices(devices);
+            if (this.initializationPromise)
+                return this.initializationPromise;
+            this.initializationPromise = this._drainDeviceInitialisation().finally(() => {
+                this.initializationPromise = undefined;
+            });
+            return this.initializationPromise;
+        });
+    }
+    _drainDeviceInitialisation() {
+        return __awaiter(this, void 0, void 0, function* () {
+            while (!this.devicesToMonitorQueue.isEmpty()) {
+                const modelInQueue = this.devicesToMonitorQueue.getQueue(); // get all models as array
+                this.devicesToMonitorQueue.refresh(); // clear the queue
+                displayLog_1.default.log(`${modelInQueue.length} devices found, start formatting and binding`);
+                const devices = yield this.initAllListenersModels(modelInQueue);
+                yield this._bindDevices(devices);
+            }
             if (!this.isProcessing) {
                 this.isProcessing = true;
-                this.startMonitoring();
+                void this.startMonitoring();
             }
         });
     }
@@ -66,7 +77,7 @@ class SpinalMonitoring {
             let p = true;
             while (p) {
                 if (this.priorityQueue.isEmpty()) {
-                    yield this.waitFct(900);
+                    yield this.waitFct(100);
                     continue;
                 }
                 //@ts-ignore
@@ -77,7 +88,7 @@ class SpinalMonitoring {
                 // if the priority is greater than the current time, we need to wait for the next iteration
                 if (priority > Date.now()) {
                     this.priorityQueue.enqueue({ interval: intervalData.interval }, priority);
-                    yield this.waitFct(900); // wait 900ms before next iteration (it's less than 1s to avoid busy waiting)
+                    yield this.waitFct(Math.min(priority - Date.now(), 250));
                     continue;
                 }
                 yield this.updateData(data, intervalData.interval, priority);
@@ -85,7 +96,6 @@ class SpinalMonitoring {
         });
     }
     updateData(data, interval, date) {
-        var _a;
         return __awaiter(this, void 0, void 0, function* () {
             try {
                 // if a date is provided, we wait for the next update
@@ -95,15 +105,10 @@ class SpinalMonitoring {
                 }
                 const valuesObj = yield this._getOPCValues(data);
                 const deviceIds = Object.keys(valuesObj);
-                for (const deviceIdsBatch of lodash.chunk(deviceIds, 4)) {
-                    const updates = [];
-                    for (const deviceId of deviceIdsBatch) {
-                        const update = (_a = this.spinalDevicesStore.get(deviceId)) === null || _a === void 0 ? void 0 : _a.updateEndpoints(valuesObj[deviceId]);
-                        if (update)
-                            updates.push(update);
-                    }
-                    yield Promise.all(updates);
-                }
+                yield (0, utils_1.executeConcurrently)(deviceIds, (deviceId) => __awaiter(this, void 0, void 0, function* () {
+                    var _a;
+                    yield ((_a = this.spinalDevicesStore.get(deviceId)) === null || _a === void 0 ? void 0 : _a.updateEndpoints(valuesObj[deviceId]));
+                }), 8);
                 // this.priorityQueue.enqueue({ interval }, Date.now() + interval);
             }
             catch (error) {
@@ -142,32 +147,34 @@ class SpinalMonitoring {
         return __awaiter(this, void 0, void 0, function* () {
             const queueData = this.monitoringMapQueue.getQueue(); // get all models as array
             this.monitoringMapQueue.refresh(); // clear the queue
-            for (const { url, spinalDevice } of queueData) {
+            yield (0, utils_1.executeConcurrently)(queueData, ({ url, spinalDevice }) => __awaiter(this, void 0, void 0, function* () {
                 const profileData = profile_service_1.OPCUAProfileService.getInstance().getProfile(spinalDevice.profileId || "");
                 if (!profileData) {
                     displayLog_1.default.warn(`Profile data not found for device ${spinalDevice.deviceInfo.name} with profileId ${spinalDevice.profileId}`);
-                    continue;
+                    return;
                 }
-                this._addDeviceDataToMaps(url, spinalDevice, profileData);
-            }
+                yield this._addDeviceDataToMaps(url, spinalDevice, profileData);
+            }), 5);
         });
     }
     _addDeviceDataToMaps(url, spinalDevice, profile) {
         var _a;
         return __awaiter(this, void 0, void 0, function* () {
+            const covGroups = [];
             for (const intervalData of profile.intervals) {
                 if (isNaN(intervalData.value) || !((_a = intervalData.children) === null || _a === void 0 ? void 0 : _a.length))
                     continue;
                 const interval = Number(intervalData.value);
                 // if interval is 0, we need to monitor the items with COV (Change of Value) instead of adding them to the interval map
                 if (interval == 0) {
-                    yield this.monitorWithCov(url, spinalDevice, intervalData.children);
+                    covGroups.push(intervalData.children);
                     continue; // go to next interval
                 }
                 // add to interval map
-                yield this._addItemTointervalMap(url, spinalDevice, intervalData);
-                yield this._addItemToPriorityQueue(interval);
+                this._addItemTointervalMap(url, spinalDevice, intervalData);
+                this._addItemToPriorityQueue(interval);
             }
+            yield (0, utils_1.executeConcurrently)(covGroups, (nodes) => this.monitorWithCov(url, spinalDevice, nodes), 2);
         });
     }
     _addItemTointervalMap(url, spinalDevice, intervalData) {
@@ -198,12 +205,11 @@ class SpinalMonitoring {
         return { interval, intervalObj };
     }
     _addItemToPriorityQueue(interval) {
-        const priorityQueueData = this.priorityQueue.toArray();
-        const intervalFound = priorityQueueData.find((priority) => { var _a; return ((_a = priority.element) === null || _a === void 0 ? void 0 : _a.interval) == interval; });
-        displayLog_1.default.log("Interval found in priority queue:", !!intervalFound, interval);
-        if (!intervalFound)
-            this.priorityQueue.enqueue({ interval }, interval + Date.now());
-        return intervalFound;
+        if (this.scheduledIntervals.has(interval))
+            return true;
+        this.scheduledIntervals.add(interval);
+        this.priorityQueue.enqueue({ interval }, interval + Date.now());
+        return false;
     }
     _getServerNodeKey(url, nodeKey) {
         return JSON.stringify([url, nodeKey]);
@@ -257,7 +263,12 @@ class SpinalMonitoring {
         if (!urls.length)
             return Promise.resolve({});
         for (const url of urls) {
-            const nodesToUpdate = obj[url].map((el) => el.nodeToUpdate).flat() || [];
+            const uniqueNodes = new Map();
+            for (const intervalData of obj[url]) {
+                for (const node of intervalData.nodeToUpdate)
+                    uniqueNodes.set((0, utils_1.getNodeKey)(node), node);
+            }
+            const nodesToUpdate = Array.from(uniqueNodes.values());
             promises.push(this._getVariablesValues(url, nodesToUpdate));
         }
         return Promise.all(promises).then((result) => {
@@ -337,7 +348,7 @@ class SpinalMonitoring {
                 const opcuaService = OPCUAFactory_1.default.getOPCUAInstance(url);
                 yield opcuaService.checkAndReestablishConnection();
                 const chunked = lodash.chunk(opcNodes, 100);
-                for (const itemsChunked of chunked) {
+                yield (0, utils_1.executeConcurrently)(chunked, (itemsChunked) => __awaiter(this, void 0, void 0, function* () {
                     yield opcuaService.monitorItem(itemsChunked, (node, dataValue) => this._monitorCallback(node, dataValue, spinalDevice, isCov), false, (monitorItem) => {
                         var _a, _b;
                         const nodeId = (_b = (_a = monitorItem === null || monitorItem === void 0 ? void 0 : monitorItem.itemToMonitor) === null || _a === void 0 ? void 0 : _a.nodeId) === null || _b === void 0 ? void 0 : _b.toString();
@@ -345,7 +356,7 @@ class SpinalMonitoring {
                         monitoredItems.set(nodeId, monitorItem);
                         this.covItemToMonitoring.set(spinalDevice.deviceInfo.id, monitoredItems);
                     });
-                }
+                }), 2);
             }
             catch (error) {
                 displayLog_1.default.log(`Failed to monitor nodes with COV for device ${spinalDevice.deviceInfo.name} at ${url} due to:`, error);
@@ -361,7 +372,9 @@ class SpinalMonitoring {
         const nodePath = (0, utils_1.getNodeKey)(node);
         const nodeId = (_b = node === null || node === void 0 ? void 0 : node.nodeId) === null || _b === void 0 ? void 0 : _b.toString();
         displayLog_1.default.log(`[COV] - receive COV notif from OPCUA server: ${nodePath} change event ${value}`);
-        spinalDevice.updateEndpoints([{ path: nodePath, nodeId: (0, node_opcua_1.coerceNodeId)(nodeId), value: { value: value, dataType: typeof value } }], isCov);
+        void Promise.resolve(spinalDevice.updateEndpoints([{ path: nodePath, nodeId: (0, node_opcua_1.coerceNodeId)(nodeId), value: { value: value, dataType: typeof value } }], isCov)).catch((error) => {
+            displayLog_1.default.error(`[COV] - failed to update ${nodePath}:`, error);
+        });
     }
 }
 const spinalMonitoring = new SpinalMonitoring();

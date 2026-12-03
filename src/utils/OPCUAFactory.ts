@@ -6,7 +6,10 @@ export class OPCUAFactory {
 	private static services: { [key: string]: OPCUAService } = {};
 
 	static getOPCUAInstance(url: string, model?: SpinalOPCUADiscoverModel): OPCUAService {
-		if (this.services[url]) return this.services[url];
+		if (this.services[url]) {
+			if (model) this.services[url].setDiscoverModel(model);
+			return this.services[url];
+		}
 
 		const opcuaService = new OPCUAService(url, model);
 		this.services[url] = opcuaService;

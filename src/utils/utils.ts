@@ -5,7 +5,6 @@ import { SpinalNode } from "spinal-env-viewer-graph-service";
 import * as path from "path";
 import { config as dotenvConfig } from "dotenv";
 import { OPCUA_ORGAN_STATES, SpinalOPCUADiscoverModel } from "spinal-model-opcua";
-import * as lodash from "lodash";
 
 dotenvConfig({ path: path.resolve(__dirname, "../../.env"), override: true });
 
@@ -110,18 +109,32 @@ export function normalizePath(nodePath: string): string {
 	return protocol + nodePath;
 }
 
+export function getDiscoveryCacheKey(endpointUrl: string, entryPointPath: string): string {
+	return JSON.stringify([normalizePath(endpointUrl), normalizePath(`/${entryPointPath || "Objects"}`)]);
+}
+
 export function getNodeKey(opcNode: IOPCNode): string {
 	return normalizePath(opcNode.path || "") || opcNode.nodeId?.toString() || opcNode.idNetwork?.toString() || "";
 }
 
 export async function executeConcurrently<T, R>(list: T[], fn: (item: T) => Promise<R>, concurrencyLimit: number = 10): Promise<R[]> {
-	const results: R[] = [];
-	const chunks: T[][] = lodash.chunk(list, concurrencyLimit);
+	if (list.length === 0) return [];
 
-	for (const chunk of chunks) {
-		results.push(...(await Promise.all(chunk.map(fn))));
-	}
+	const results = new Array<R>(list.length);
+	const workerCount = Math.min(list.length, Math.max(1, Math.floor(concurrencyLimit)));
+	let nextIndex = 0;
 
+	// A worker pool starts the next item as soon as one finishes. Unlike fixed
+	// chunks, one slow request no longer holds back all following work.
+	const workers = Array.from({ length: workerCount }, async () => {
+		while (true) {
+			const index = nextIndex++;
+			if (index >= list.length) return;
+			results[index] = await fn(list[index]);
+		}
+	});
+
+	await Promise.all(workers);
 	return results;
 }
 

@@ -11,6 +11,9 @@ type CovCallbackType = (node: IOPCNode, data: {
 export declare class OPCUAConnectionError extends Error {
     constructor(endpointUrl: string, error: unknown);
 }
+export declare class OPCUAConnectionTimeoutError extends OPCUAConnectionError {
+    constructor(endpointUrl: string, timeoutMs: number);
+}
 export declare class OPCUAService extends EventEmitter {
     private client?;
     private session?;
@@ -20,13 +23,17 @@ export declare class OPCUAService extends EventEmitter {
     private endpointUrl;
     private monitoredItemsData;
     private maxNodesPerRead?;
+    private connectionPromise?;
+    private connectionAttemptId;
     private clientAlarms;
     private _discoverModel;
     isVariable: typeof OPCUAService.isVariable;
     constructor(url: string, model?: SpinalOPCUADiscoverModel);
+    setDiscoverModel(model: SpinalOPCUADiscoverModel): void;
     private createClient;
     private _listenClientEvents;
-    checkAndReestablishConnection(userIdentity?: UserIdentityInfo): Promise<void>;
+    checkAndReestablishConnection(userIdentity?: UserIdentityInfo, timeoutMs?: number): Promise<void>;
+    private _waitForConnectionWithTimeout;
     disconnect(): Promise<void>;
     private _createSession;
     private _listenSessionEvent;

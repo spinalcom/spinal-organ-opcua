@@ -1,5 +1,5 @@
 import { SpinalOPCUAListener } from "spinal-model-opcua";
-import { MinPriorityQueue, PriorityQueue, PriorityQueueItem } from "@datastructures-js/priority-queue";
+import { MinPriorityQueue } from "@datastructures-js/priority-queue";
 
 import { SpinalQueuing } from "../utils/SpinalQueuing";
 import { SpinalDevice } from "./SpinalDevice";
@@ -8,12 +8,12 @@ import { SpinalNetworkUtils } from "../utils/SpinalNetworkUtils";
 import { ClientMonitoredItemBase, coerceNodeId } from "node-opcua";
 import OPCUAService from "../utils/OPCUAService";
 import { IOPCNode } from "../interfaces/OPCNode";
-import { consumeBatch, getServerUrl } from "../utils/Functions";
+import { getServerUrl } from "../utils/Functions";
 import { ISpinalInterval } from "../interfaces/IntervalTypes";
-import { getNodeKey, normalizePath } from "../utils/utils";
+import { executeConcurrently, getNodeKey, normalizePath } from "../utils/utils";
 import OPCUAFactory from "../utils/OPCUAFactory";
 import { IProfile } from "../interfaces/IProfile";
-import { OPCUAProfileService, PROFILE_UPDATE_EVENT } from "../utils/profile_service";
+import { OPCUAProfileService } from "../utils/profile_service";
 import spinalLog from "../utils/displayLog";
 
 class SpinalMonitoring {
@@ -21,14 +21,13 @@ class SpinalMonitoring {
 	private priorityQueue: MinPriorityQueue<{ interval: number }> = new MinPriorityQueue();
 	private isProcessing: boolean = false;
 	private intervalTimesMap: Map<number, { [key: string]: ISpinalInterval[] }> = new Map();
-	private readonly initConcurrency: number = 10;
-
-	private initializedMap: Map<string, boolean> = new Map();
 	private spinalDevicesStore: Map<string, SpinalDevice> = new Map();
 	private idNetworkToSpinalDevice: Map<string, SpinalDevice> = new Map();
 	private spinalNetworkUtils: SpinalNetworkUtils = SpinalNetworkUtils.getInstance();
 	private covItemToMonitoring: Map<string, Map<string, ClientMonitoredItemBase>> = new Map();
 	private monitoringMapQueue: SpinalQueuing = new SpinalQueuing();
+	private initializationPromise?: Promise<void>;
+	private scheduledIntervals: Set<number> = new Set();
 
 	constructor() {}
 
@@ -43,18 +42,29 @@ class SpinalMonitoring {
 	}
 
 	public async startDeviceInitialisation() {
-		const modelInQueue = this.devicesToMonitorQueue.getQueue(); // get all models as array
-		this.devicesToMonitorQueue.refresh(); // clear the queue
+		if (this.initializationPromise) return this.initializationPromise;
 
-		spinalLog.log(`${modelInQueue.length} devices found, start formatting and binding`);
+		this.initializationPromise = this._drainDeviceInitialisation().finally(() => {
+			this.initializationPromise = undefined;
+		});
+		return this.initializationPromise;
+	}
 
-		const devices = await this.initAllListenersModels(modelInQueue);
+	private async _drainDeviceInitialisation(): Promise<void> {
+		while (!this.devicesToMonitorQueue.isEmpty()) {
+			const modelInQueue = this.devicesToMonitorQueue.getQueue(); // get all models as array
+			this.devicesToMonitorQueue.refresh(); // clear the queue
 
-		await this._bindDevices(devices);
+			spinalLog.log(`${modelInQueue.length} devices found, start formatting and binding`);
+
+			const devices = await this.initAllListenersModels(modelInQueue);
+
+			await this._bindDevices(devices);
+		}
 
 		if (!this.isProcessing) {
 			this.isProcessing = true;
-			this.startMonitoring();
+			void this.startMonitoring();
 		}
 	}
 
@@ -66,7 +76,7 @@ class SpinalMonitoring {
 		let p = true;
 		while (p) {
 			if (this.priorityQueue.isEmpty()) {
-				await this.waitFct(900);
+				await this.waitFct(100);
 				continue;
 			}
 
@@ -79,7 +89,7 @@ class SpinalMonitoring {
 			// if the priority is greater than the current time, we need to wait for the next iteration
 			if (priority > Date.now()) {
 				this.priorityQueue.enqueue({ interval: intervalData.interval }, priority);
-				await this.waitFct(900); // wait 900ms before next iteration (it's less than 1s to avoid busy waiting)
+				await this.waitFct(Math.min(priority - Date.now(), 250));
 				continue;
 			}
 
@@ -98,15 +108,13 @@ class SpinalMonitoring {
 			const valuesObj = await this._getOPCValues(data);
 			const deviceIds = Object.keys(valuesObj);
 
-			for (const deviceIdsBatch of lodash.chunk(deviceIds, 4)) {
-				const updates: Promise<void>[] = [];
-				for (const deviceId of deviceIdsBatch) {
-					const update = this.spinalDevicesStore.get(deviceId)?.updateEndpoints(valuesObj[deviceId]);
-					if (update) updates.push(update);
-				}
-
-				await Promise.all(updates);
-			}
+			await executeConcurrently(
+				deviceIds,
+				async (deviceId) => {
+					await this.spinalDevicesStore.get(deviceId)?.updateEndpoints(valuesObj[deviceId]);
+				},
+				8,
+			);
 
 			// this.priorityQueue.enqueue({ interval }, Date.now() + interval);
 		} catch (error) {
@@ -151,19 +159,21 @@ class SpinalMonitoring {
 		const queueData = this.monitoringMapQueue.getQueue(); // get all models as array
 		this.monitoringMapQueue.refresh(); // clear the queue
 
-		for (const { url, spinalDevice } of queueData) {
+		await executeConcurrently(queueData, async ({ url, spinalDevice }) => {
 			const profileData = OPCUAProfileService.getInstance().getProfile(spinalDevice.profileId || "");
 
 			if (!profileData) {
 				spinalLog.warn(`Profile data not found for device ${spinalDevice.deviceInfo.name} with profileId ${spinalDevice.profileId}`);
-				continue;
+				return;
 			}
 
-			this._addDeviceDataToMaps(url, spinalDevice, profileData);
-		}
+			await this._addDeviceDataToMaps(url, spinalDevice, profileData);
+		}, 5);
 	}
 
 	private async _addDeviceDataToMaps(url: string, spinalDevice: SpinalDevice, profile: IProfile) {
+		const covGroups: IOPCNode[][] = [];
+
 		for (const intervalData of profile.intervals) {
 			if (isNaN(intervalData.value) || !intervalData.children?.length) continue;
 
@@ -171,14 +181,16 @@ class SpinalMonitoring {
 
 			// if interval is 0, we need to monitor the items with COV (Change of Value) instead of adding them to the interval map
 			if (interval == 0) {
-				await this.monitorWithCov(url, spinalDevice, intervalData.children as any);
+				covGroups.push(intervalData.children as IOPCNode[]);
 				continue; // go to next interval
 			}
 
 			// add to interval map
-			await this._addItemTointervalMap(url, spinalDevice, intervalData);
-			await this._addItemToPriorityQueue(interval);
+			this._addItemTointervalMap(url, spinalDevice, intervalData);
+			this._addItemToPriorityQueue(interval);
 		}
+
+		await executeConcurrently(covGroups, (nodes) => this.monitorWithCov(url, spinalDevice, nodes), 2);
 	}
 
 	private _addItemTointervalMap(url: string, spinalDevice: SpinalDevice, intervalData: IProfile["intervals"][0]) {
@@ -211,13 +223,11 @@ class SpinalMonitoring {
 	}
 
 	private _addItemToPriorityQueue(interval: number) {
-		const priorityQueueData: PriorityQueueItem<{ interval: number }>[] = this.priorityQueue.toArray();
+		if (this.scheduledIntervals.has(interval)) return true;
 
-		const intervalFound = priorityQueueData.find((priority: any) => priority.element?.interval == interval);
-		spinalLog.log("Interval found in priority queue:", !!intervalFound, interval);
-		if (!intervalFound) this.priorityQueue.enqueue({ interval }, interval + Date.now());
-
-		return intervalFound;
+		this.scheduledIntervals.add(interval);
+		this.priorityQueue.enqueue({ interval }, interval + Date.now());
+		return false;
 	}
 
 	private _getServerNodeKey(url: string, nodeKey: string): string {
@@ -275,7 +285,11 @@ class SpinalMonitoring {
 		if (!urls.length) return Promise.resolve({});
 
 		for (const url of urls) {
-			const nodesToUpdate = obj[url].map((el) => el.nodeToUpdate).flat() || [];
+			const uniqueNodes = new Map<string, IOPCNode>();
+			for (const intervalData of obj[url]) {
+				for (const node of intervalData.nodeToUpdate) uniqueNodes.set(getNodeKey(node), node);
+			}
+			const nodesToUpdate = Array.from(uniqueNodes.values());
 			promises.push(this._getVariablesValues(url, nodesToUpdate));
 		}
 
@@ -364,7 +378,7 @@ class SpinalMonitoring {
 
 			const chunked = lodash.chunk(opcNodes, 100);
 
-			for (const itemsChunked of chunked) {
+			await executeConcurrently(chunked, async (itemsChunked) => {
 				await opcuaService.monitorItem(
 					itemsChunked,
 					(node, dataValue) => this._monitorCallback(node, dataValue, spinalDevice, isCov),
@@ -376,7 +390,7 @@ class SpinalMonitoring {
 						this.covItemToMonitoring.set(spinalDevice.deviceInfo.id, monitoredItems);
 					},
 				);
-			}
+			}, 2);
 		} catch (error) {
 			spinalLog.log(`Failed to monitor nodes with COV for device ${spinalDevice.deviceInfo.name} at ${url} due to:`, error);
 		}
@@ -391,7 +405,9 @@ class SpinalMonitoring {
 
 		spinalLog.log(`[COV] - receive COV notif from OPCUA server: ${nodePath} change event ${value}`);
 
-		spinalDevice.updateEndpoints([{ path: nodePath, nodeId: coerceNodeId(nodeId), value: { value: value, dataType: typeof value } }], isCov);
+		void Promise.resolve(spinalDevice.updateEndpoints([{ path: nodePath, nodeId: coerceNodeId(nodeId), value: { value: value, dataType: typeof value } }], isCov)).catch((error) => {
+			spinalLog.error(`[COV] - failed to update ${nodePath}:`, error);
+		});
 	}
 }
 

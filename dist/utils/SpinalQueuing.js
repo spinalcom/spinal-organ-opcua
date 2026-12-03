@@ -16,7 +16,11 @@ class SpinalQueuing extends events_1.EventEmitter {
         this.percent = 0;
         this.length = 0;
         this.isProcessing = false;
-        this.debounceStart = lodash.debounce(this.begin, 3000);
+        this.debounceStart = lodash.debounce(this.begin, SpinalQueuing.getDebounceDelay());
+    }
+    static getDebounceDelay() {
+        const configuredDelay = Number(process.env.OPCUA_QUEUE_DEBOUNCE_MS);
+        return Number.isFinite(configuredDelay) && configuredDelay >= 0 ? configuredDelay : 100;
     }
     addToQueue(obj) {
         this.queueList.push(obj);

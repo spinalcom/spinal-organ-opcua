@@ -54,6 +54,7 @@ class SpinalDevice extends events_1.EventEmitter {
         this.endpoints = {};
         this._browseHistoryQueue = []; // Queue for breadth-first traversal of the node tree
         this._updateQueue = []; // Queue for nodes that need to be updated
+        this.spinalServiceTimeseries = new spinal_model_timeseries_1.SpinalServiceTimeseries();
         this.server = server;
         this.context = context;
         this.network = network;
@@ -66,19 +67,28 @@ class SpinalDevice extends events_1.EventEmitter {
     }
     init() {
         return __awaiter(this, void 0, void 0, function* () {
-            try {
-                displayLog_1.default.log(`[SpinalDevice] - initializing device ${this.deviceInfo.name} with profile ${this.profileId}`);
-                if (this.isInit)
-                    return;
-                this._checkInitAndUpdate();
-                const result = yield this._collectGraphData();
-                this.isInit = true;
-                displayLog_1.default.log(`[SpinalDevice] - device ${this.deviceInfo.name} initialized with ${Object.keys(this.endpoints).length} endpoints`);
-                return result;
-            }
-            catch (error) {
-                displayLog_1.default.error(`[SpinalDevice] - failed to init device ${this.deviceInfo.name} due to error: ${error.message}`);
-            }
+            if (this.isInit)
+                return;
+            if (this.initPromise)
+                return this.initPromise;
+            this.initPromise = (() => __awaiter(this, void 0, void 0, function* () {
+                try {
+                    displayLog_1.default.log(`[SpinalDevice] - initializing device ${this.deviceInfo.name} with profile ${this.profileId}`);
+                    this._checkInitAndUpdate();
+                    const result = yield this._collectGraphData();
+                    this.isInit = true;
+                    displayLog_1.default.log(`[SpinalDevice] - device ${this.deviceInfo.name} initialized with ${Object.keys(this.endpoints).length} endpoints`);
+                    return result;
+                }
+                catch (error) {
+                    displayLog_1.default.error(`[SpinalDevice] - failed to init device ${this.deviceInfo.name} due to error: ${error.message}`);
+                    return undefined;
+                }
+                finally {
+                    this.initPromise = undefined;
+                }
+            }))();
+            return this.initPromise;
         });
     }
     updateEndpoints(nodes, isCov = false) {
@@ -159,11 +169,10 @@ class SpinalDevice extends events_1.EventEmitter {
     }
     _saveTimeSeries(endpointNode, value, date = null) {
         return __awaiter(this, void 0, void 0, function* () {
-            const spinalServiceTimeseries = new spinal_model_timeseries_1.SpinalServiceTimeseries();
             spinal_env_viewer_graph_service_1.SpinalGraphService._addNode(endpointNode);
             if (!date)
-                return spinalServiceTimeseries.pushFromEndpoint(endpointNode.getId().get(), value);
-            return spinalServiceTimeseries.insertFromEndpoint(endpointNode.getId().get(), value, date);
+                return this.spinalServiceTimeseries.pushFromEndpoint(endpointNode.getId().get(), value);
+            return this.spinalServiceTimeseries.insertFromEndpoint(endpointNode.getId().get(), value, date);
         });
     }
     _updateNodeInfo(opcNode, spinalNode) {

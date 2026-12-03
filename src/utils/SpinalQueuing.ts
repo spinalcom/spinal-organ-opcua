@@ -14,10 +14,15 @@ export class SpinalQueuing extends EventEmitter {
 	private length: number = 0;
 	public isProcessing: boolean = false;
 
-	private debounceStart = lodash.debounce(this.begin, 3000);
+	private debounceStart = lodash.debounce(this.begin, SpinalQueuing.getDebounceDelay());
 
 	constructor() {
 		super();
+	}
+
+	private static getDebounceDelay(): number {
+		const configuredDelay = Number(process.env.OPCUA_QUEUE_DEBOUNCE_MS);
+		return Number.isFinite(configuredDelay) && configuredDelay >= 0 ? configuredDelay : 100;
 	}
 
 	public addToQueue(obj: any): number {
