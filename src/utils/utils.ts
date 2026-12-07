@@ -109,6 +109,28 @@ export function normalizePath(nodePath: string): string {
 	return protocol + nodePath;
 }
 
+export function getDeepestCommonPath(paths: string[], fallback: string = "/Objects"): string {
+	const normalizedFallback = normalizePath(`/${fallback || "Objects"}`) || "/Objects";
+	const pathParts = paths
+		.filter((path): path is string => typeof path === "string" && path.trim().length > 0)
+		.map((path) => normalizePath(`/${path}`).split("/").filter(Boolean));
+
+	if (pathParts.length === 0) return normalizedFallback;
+
+	let commonLength = pathParts[0].length;
+	for (let pathIndex = 1; pathIndex < pathParts.length && commonLength > 0; pathIndex++) {
+		commonLength = Math.min(commonLength, pathParts[pathIndex].length);
+		for (let segmentIndex = 0; segmentIndex < commonLength; segmentIndex++) {
+			if (pathParts[pathIndex][segmentIndex] !== pathParts[0][segmentIndex]) {
+				commonLength = segmentIndex;
+				break;
+			}
+		}
+	}
+
+	return commonLength > 0 ? `/${pathParts[0].slice(0, commonLength).join("/")}` : normalizedFallback;
+}
+
 export function getDiscoveryCacheKey(endpointUrl: string, entryPointPath: string): string {
 	return JSON.stringify([normalizePath(endpointUrl), normalizePath(`/${entryPointPath || "Objects"}`)]);
 }

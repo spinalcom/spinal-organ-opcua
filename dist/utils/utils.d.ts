@@ -20,6 +20,7 @@ export declare const coerceFunc: (dataType: DataType) => (data: any) => any;
 export declare function coerceStringToDataType(dataType: DataType, arrayType: number, VariantArrayType: any, data: any): any;
 export declare function discoverIsCancelled(_discoverModel?: SpinalOPCUADiscoverModel): boolean;
 export declare function normalizePath(nodePath: string): string;
+export declare function getDeepestCommonPath(paths: string[], fallback?: string): string;
 export declare function getDiscoveryCacheKey(endpointUrl: string, entryPointPath: string): string;
 export declare function getNodeKey(opcNode: IOPCNode): string;
 export declare function executeConcurrently<T, R>(list: T[], fn: (item: T) => Promise<R>, concurrencyLimit?: number): Promise<R[]>;

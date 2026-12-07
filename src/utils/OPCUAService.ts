@@ -1,7 +1,7 @@
 import { OPCUAClient, NodeClass, ClientSession, ReferenceDescription, BrowseDescriptionLike, ClientSubscription, UserIdentityInfo, ClientAlarmList, UserTokenType, MessageSecurityMode, SecurityPolicy, NodeId, QualifiedName, AttributeIds, BrowseDirection, StatusCodes, makeBrowsePath, resolveNodeId, sameNodeId, VariantArrayType, TimestampsToReturn, DataValue, DataType, coerceNodeId, ClientMonitoredItemBase, DataChangeFilter, DataChangeTrigger, StatusCode, LocalizedText, DeadbandType, ObjectIds, VariableIds } from "node-opcua";
 import { EventEmitter } from "events";
 import { IOPCNode } from "../interfaces/OPCNode";
-import { convertToBrowseDescription, discoverIsCancelled, executeConcurrently, getDiscoveryCacheKey, isNumericDataType, normalizePath } from "./utils";
+import { coerceBoolean, convertToBrowseDescription, discoverIsCancelled, executeConcurrently, getDiscoveryCacheKey, isNumericDataType, normalizePath } from "./utils";
 
 import certificatProm from "../utils/make_certificate";
 import discoveringStore from "./discoveringProcessStore";
@@ -111,6 +111,10 @@ export class OPCUAService extends EventEmitter {
 	}
 
 	public async checkAndReestablishConnection(userIdentity?: UserIdentityInfo, timeoutMs?: number): Promise<void> {
+		if (coerceBoolean(process.env.OPCUA_TEST_MODE)) {
+			throw new Error("OPC UA gateway connections are disabled while OPCUA_TEST_MODE is enabled");
+		}
+
 		if (this.client && this.session && this.subscription) return;
 
 		if (!this.connectionPromise) {

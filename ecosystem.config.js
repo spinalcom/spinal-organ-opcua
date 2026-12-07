@@ -1,8 +1,8 @@
 require("json5/lib/register");
 const pm2 = require("pm2");
+require("dotenv").config();
 
-const config = require("./config.js");
-const name = config.spinalConnector.name;
+const name = process.env.ORGAN_NAME;
 
 module.exports = {
   apps: [

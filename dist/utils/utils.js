@@ -9,7 +9,7 @@ var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, ge
     });
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isNumericDataType = exports.executeConcurrently = exports.getNodeKey = exports.getDiscoveryCacheKey = exports.normalizePath = exports.discoverIsCancelled = exports.coerceStringToDataType = exports.coerceFunc = exports.coerceNoop = exports.coerceNumberR = exports.coerceNumber = exports.coerceBoolean = exports.convertSpinalNodeToOPCNode = exports.convertToBrowseDescription = exports.getConfig = void 0;
+exports.isNumericDataType = exports.executeConcurrently = exports.getNodeKey = exports.getDiscoveryCacheKey = exports.getDeepestCommonPath = exports.normalizePath = exports.discoverIsCancelled = exports.coerceStringToDataType = exports.coerceFunc = exports.coerceNoop = exports.coerceNumberR = exports.coerceNumber = exports.coerceBoolean = exports.convertSpinalNodeToOPCNode = exports.convertToBrowseDescription = exports.getConfig = void 0;
 const node_opcua_1 = require("node-opcua");
 const path = require("path");
 const dotenv_1 = require("dotenv");
@@ -114,6 +114,26 @@ function normalizePath(nodePath) {
     return protocol + nodePath;
 }
 exports.normalizePath = normalizePath;
+function getDeepestCommonPath(paths, fallback = "/Objects") {
+    const normalizedFallback = normalizePath(`/${fallback || "Objects"}`) || "/Objects";
+    const pathParts = paths
+        .filter((path) => typeof path === "string" && path.trim().length > 0)
+        .map((path) => normalizePath(`/${path}`).split("/").filter(Boolean));
+    if (pathParts.length === 0)
+        return normalizedFallback;
+    let commonLength = pathParts[0].length;
+    for (let pathIndex = 1; pathIndex < pathParts.length && commonLength > 0; pathIndex++) {
+        commonLength = Math.min(commonLength, pathParts[pathIndex].length);
+        for (let segmentIndex = 0; segmentIndex < commonLength; segmentIndex++) {
+            if (pathParts[pathIndex][segmentIndex] !== pathParts[0][segmentIndex]) {
+                commonLength = segmentIndex;
+                break;
+            }
+        }
+    }
+    return commonLength > 0 ? `/${pathParts[0].slice(0, commonLength).join("/")}` : normalizedFallback;
+}
+exports.getDeepestCommonPath = getDeepestCommonPath;
 function getDiscoveryCacheKey(endpointUrl, entryPointPath) {
     return JSON.stringify([normalizePath(endpointUrl), normalizePath(`/${entryPointPath || "Objects"}`)]);
 }

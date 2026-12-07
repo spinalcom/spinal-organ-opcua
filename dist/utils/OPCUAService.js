@@ -100,6 +100,9 @@ class OPCUAService extends events_1.EventEmitter {
     }
     checkAndReestablishConnection(userIdentity, timeoutMs) {
         return __awaiter(this, void 0, void 0, function* () {
+            if ((0, utils_1.coerceBoolean)(process.env.OPCUA_TEST_MODE)) {
+                throw new Error("OPC UA gateway connections are disabled while OPCUA_TEST_MODE is enabled");
+            }
             if (this.client && this.session && this.subscription)
                 return;
             if (!this.connectionPromise) {

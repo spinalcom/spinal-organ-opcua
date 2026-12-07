@@ -14,12 +14,15 @@ declare class SpinalDiscover extends EventEmitter {
     private _fetchServerDiscovery;
     private _discoverDevice;
     private _buildDiscoveryPlans;
+    private _getGatewayKey;
     private _getRootPath;
     private _getPathParts;
-    private _pathContains;
     private _incrementProgress;
     private askToContinueDiscovery;
     private _getOPCUATree;
+    private _getCachedDiscovery;
+    private _buildTreesByGatewayPaths;
+    private _isTestMode;
     private _getDiscoveryConnectionTimeout;
     private _createNetworkTreeInGraph;
     private _getDataByGateway;

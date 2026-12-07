@@ -1,5 +1,5 @@
 import { EventEmitter } from "events";
-import { UserIdentityInfo, UserTokenType } from "node-opcua";
+import { coerceNodeId, NodeClass, UserIdentityInfo, UserTokenType } from "node-opcua";
 import { SpinalOPCUADiscoverModel, OPCUA_ORGAN_STATES, OPCUA_ORGAN_USER_CHOICE, IServer } from "spinal-model-opcua";
 
 import { IDiscoverGateway } from "../interfaces/IDiscoverGateway";
@@ -11,7 +11,7 @@ import { getServerUrl, getVariablesList } from "../utils/Functions";
 import { getOrGenNetworkNode } from "../utils/addNetworkToGraph";
 import OPCUAService, { OPCUAConnectionError } from "../utils/OPCUAService";
 import discoveringStore from "../utils/discoveringProcessStore";
-import { discoverIsCancelled, executeConcurrently, getConfig, getDiscoveryCacheKey, getNodeKey, normalizePath } from "../utils/utils";
+import { coerceBoolean, discoverIsCancelled, executeConcurrently, getConfig, getDeepestCommonPath, getDiscoveryCacheKey, getNodeKey, normalizePath } from "../utils/utils";
 import { SpinalQueuing } from "../utils/SpinalQueuing";
 import { SpinalContext, SpinalNode } from "spinal-env-viewer-graph-service";
 import OPCUAFactory from "../utils/OPCUAFactory";
@@ -22,7 +22,6 @@ import spinalLog from "../utils/displayLog";
 const userIdentity: UserIdentityInfo = { type: UserTokenType.Anonymous };
 
 interface IDiscoveryPlan {
-	gateway: spinal.Model;
 	server: IDiscoverGateway;
 	url: string;
 	rootPath: string;
@@ -98,11 +97,12 @@ class SpinalDiscover extends EventEmitter {
 			}
 
 			if (discovered.length === 0) throw "No Device found";
+			const trees = this._buildTreesByGatewayPaths(discovered);
 
-			await model.setTreeDiscovered({ nodeId: "root", displayName: "Root", children: discovered });
+			await model.setTreeDiscovered({ nodeId: "root", displayName: "Root", children: trees });
 			spinalLog.log(`${model.network?.name?.get()} discovered !!`);
 			model.changeState(OPCUA_ORGAN_STATES.discovered);
-			return discovered;
+			return trees;
 		} catch (error) {
 			console.error(error);
 			model.changeState(OPCUA_ORGAN_STATES.error);
@@ -115,7 +115,7 @@ class SpinalDiscover extends EventEmitter {
 			if (discoverIsCancelled(model)) return;
 
 			try {
-				const tree = await this._discoverDevice(plan.gateway, model, plan.rootPath);
+				const tree = await this._discoverDevice(plan.server, model, plan.rootPath);
 				if (!tree) throw new Error("No tree discovered");
 
 				discovered.push(tree);
@@ -136,7 +136,7 @@ class SpinalDiscover extends EventEmitter {
 		const discovered: IOPCNode[] = [];
 
 		const promises = plans.map(async (plan) => {
-			const tree = await this._discoverDevice(plan.gateway, model, plan.rootPath);
+			const tree = await this._discoverDevice(plan.server, model, plan.rootPath);
 			if (!tree) throw new Error("No tree discovered");
 			this._incrementProgress(model.progress.finished, plan.coveredGateways.length);
 			return tree;
@@ -163,8 +163,7 @@ class SpinalDiscover extends EventEmitter {
 		return { failedServers: failedPlans, discovered, connectionFailed };
 	}
 
-	private async _discoverDevice(gateway: spinal.Model, model: SpinalOPCUADiscoverModel, rootPath?: string) {
-		const server: IDiscoverGateway = gateway.get();
+	private async _discoverDevice(server: IDiscoverGateway, model: SpinalOPCUADiscoverModel, rootPath?: string) {
 		const discoverResult = await this._getOPCUATree(server, model, rootPath);
 		if (!discoverResult) return;
 
@@ -172,31 +171,106 @@ class SpinalDiscover extends EventEmitter {
 	}
 
 	private _buildDiscoveryPlans(gateways: spinal.Model[]): IDiscoveryPlan[] {
+		const testMode = this._isTestMode();
 		const requests = gateways.map((gateway) => {
 			const server = gateway.get() as IDiscoverGateway;
 			return {
 				gateway,
 				server,
 				url: getServerUrl(server),
+				gatewayKey: this._getGatewayKey(server),
 				rootPath: this._getRootPath(server),
 			};
 		});
 
-		requests.sort((a, b) => this._getPathParts(a.rootPath).length - this._getPathParts(b.rootPath).length);
-		const plans: IDiscoveryPlan[] = [];
-
+		const cachedPlansByKey = new Map<string, IDiscoveryPlan>();
+		const requestsByGateway = new Map<string, typeof requests>();
 		for (const request of requests) {
-			const coveringPlan = plans.find((plan) => plan.url === request.url && this._pathContains(plan.rootPath, request.rootPath));
-			if (coveringPlan) {
-				coveringPlan.coveredGateways.push(request.gateway);
-				spinalLog.log(`[${request.url}] ${request.rootPath} is already covered by ${coveringPlan.rootPath}; duplicate traversal skipped`);
+			const discoveryCacheKey = getDiscoveryCacheKey(request.url, request.rootPath);
+
+			if (testMode) {
+				const existingPlan = cachedPlansByKey.get(discoveryCacheKey);
+				if (existingPlan) {
+					existingPlan.coveredGateways.push(request.gateway);
+				} else {
+					cachedPlansByKey.set(discoveryCacheKey, {
+						server: {
+							...request.server,
+							entryPoint: request.rootPath,
+							useLastResult: true,
+						},
+						url: request.url,
+						rootPath: request.rootPath,
+						coveredGateways: [request.gateway],
+					});
+				}
+
+				const cacheStatus = discoveringStore.fileExist(discoveryCacheKey) ? "found" : "missing";
+				spinalLog.log(`[TEST MODE] [${request.url}] cache ${cacheStatus} for ${request.rootPath}`);
 				continue;
 			}
 
-			plans.push({ ...request, coveredGateways: [request.gateway] });
+			const canUseLastResult = request.server.useLastResult === true
+				&& discoveringStore.fileExist(discoveryCacheKey);
+
+			if (canUseLastResult) {
+				const existingPlan = cachedPlansByKey.get(discoveryCacheKey);
+				if (existingPlan) {
+					existingPlan.coveredGateways.push(request.gateway);
+				} else {
+					cachedPlansByKey.set(discoveryCacheKey, {
+						server: {
+							...request.server,
+							entryPoint: request.rootPath,
+							useLastResult: true,
+						},
+						url: request.url,
+						rootPath: request.rootPath,
+						coveredGateways: [request.gateway],
+					});
+				}
+
+				spinalLog.log(`[${request.url}] cached result found for ${request.rootPath}; path kept outside grouping`);
+				continue;
+			}
+
+			if (request.server.useLastResult === true) {
+				spinalLog.log(`[${request.url}] no cached result for ${request.rootPath}; path will be grouped and rediscovered`);
+			}
+
+			const groupedRequests = requestsByGateway.get(request.gatewayKey) || [];
+			groupedRequests.push(request);
+			requestsByGateway.set(request.gatewayKey, groupedRequests);
 		}
 
-		return plans;
+		const groupedPlans = Array.from(requestsByGateway.values()).map((groupedRequests) => {
+			const rootPath = getDeepestCommonPath(groupedRequests.map((request) => request.rootPath));
+			const firstRequest = groupedRequests[0];
+			const url = firstRequest.url;
+			const server: IDiscoverGateway = {
+				...firstRequest.server,
+				entryPoint: rootPath,
+				useLastResult: false,
+			};
+
+			spinalLog.log(`[${url}] ${groupedRequests.length} path(s) grouped; discovery root: ${rootPath}`);
+
+			return {
+				server,
+				url,
+				rootPath,
+				coveredGateways: groupedRequests.map((request) => request.gateway),
+			};
+		});
+
+		return [...cachedPlansByKey.values(), ...groupedPlans];
+	}
+
+	private _getGatewayKey(server: IDiscoverGateway): string {
+		const address = String(server.address || "").trim().toLowerCase();
+		const port = String(server.port || "").trim();
+		const endpoint = normalizePath(`/${server.endpoint || ""}`).replace(/^\/|\/$/g, "");
+		return JSON.stringify([address, port, endpoint]);
 	}
 
 	private _getRootPath(server: IDiscoverGateway): string {
@@ -218,12 +292,6 @@ class SpinalDiscover extends EventEmitter {
 
 	private _getPathParts(path: string): string[] {
 		return normalizePath(path).split("/").filter(Boolean);
-	}
-
-	private _pathContains(parentPath: string, childPath: string): boolean {
-		const parent = normalizePath(parentPath);
-		const child = normalizePath(childPath);
-		return child === parent || child.startsWith(`${parent}/`);
 	}
 
 	private _incrementProgress(counter: { get(): number; set(value: number): void }, amount: number): void {
@@ -253,12 +321,15 @@ class SpinalDiscover extends EventEmitter {
 		});
 	}
 
-	// tryTree2 is used to try the second method to get the tree if the first one failed
-	// private async _getOPCUATree(model: SpinalOPCUADiscoverModel, useLastResult: boolean, tryTree2: boolean = true) {
 	private async _getOPCUATree(server: IDiscoverGateway, model: SpinalOPCUADiscoverModel, rootPath?: string) {
 		const _url = getServerUrl(server);
 		const entryPointPath = rootPath || this._getRootPath(server);
 		const discoveryCacheKey = getDiscoveryCacheKey(_url, entryPointPath);
+
+		if (this._isTestMode()) {
+			spinalLog.log(`[TEST MODE] [${server.address}] loading ${entryPointPath} from discover.db without OPC UA connection`);
+			return this._getCachedDiscovery(discoveryCacheKey, server, entryPointPath);
+		}
 
 		let useLastResult = server?.useLastResult || false;
 		if (useLastResult && !discoveringStore.fileExist(discoveryCacheKey)) useLastResult = false;
@@ -266,26 +337,162 @@ class SpinalDiscover extends EventEmitter {
 		spinalLog.log("discovering", server.address, useLastResult ? "using last result" : "starting from scratch");
 
 		const opcuaService: OPCUAService = OPCUAFactory.getOPCUAInstance(_url, model);
+		const discoverTree = async (reuseLastResult: boolean) => {
+			const options: ITreeOption = {
+				useLastResult: reuseLastResult,
+				useBroadCast: true,
+				entryPointPath,
+				connectionTimeoutMs: this._getDiscoveryConnectionTimeout(),
+			};
+			const result = await opcuaService.getTree(options);
+			if (!result || !result.tree || !result.tree.children) throw new Error("No tree discovered");
 
-		const options: ITreeOption = { useLastResult, useBroadCast: true, entryPointPath, connectionTimeoutMs: this._getDiscoveryConnectionTimeout() };
-		return opcuaService
-			.getTree(options)
-			.then(async (result) => {
-				if (!result || !result.tree || !result.tree.children) throw new Error("No tree discovered");
+			result.tree.server = server;
+			return result;
+		};
 
-				result.tree.server = server;
+		try {
+			return await discoverTree(useLastResult);
+		} catch (error) {
+			if (useLastResult && !(error instanceof OPCUAConnectionError)) {
+				spinalLog.warn(
+					`[${server.address}] saved discovery is unusable for ${entryPointPath}; restarting from scratch: `
+					+ `"${error instanceof Error ? error.message : String(error)}"`
+				);
 
-				return result;
-			})
-			.catch(async (err) => {
-				spinalLog.log(`[${server.address}] discovery failed !! reason: "${err instanceof Error ? err.message : String(err)}"`);
-				throw err;
-				// model.changeState(OPCUA_ORGAN_STATES.error);
-			})
-			.finally(async () => {
-				// Disable disconnect to keep the connection alive for future operations
-				// await opcuaService.disconnect();
-			});
+				try {
+					return await discoverTree(false);
+				} catch (freshDiscoveryError) {
+					spinalLog.warn(
+						`[${server.address}] fresh discovery failed for ${entryPointPath}: `
+						+ `"${freshDiscoveryError instanceof Error ? freshDiscoveryError.message : String(freshDiscoveryError)}"`
+					);
+					throw freshDiscoveryError;
+				}
+			}
+
+			spinalLog.warn(
+				`[${server.address}] discovery failed for ${entryPointPath}: `
+				+ `"${error instanceof Error ? error.message : String(error)}"`
+			);
+			throw error;
+		} finally {
+			// Disable disconnect to keep the connection alive for future operations
+			// await opcuaService.disconnect();
+		}
+	}
+
+	private _getCachedDiscovery(discoveryCacheKey: string, server: IDiscoverGateway, entryPointPath: string) {
+		const progress = discoveringStore.getProgress(discoveryCacheKey);
+		if (!progress || !progress.nodesObj || typeof progress.nodesObj !== "object") {
+			throw new Error(`[TEST MODE] no saved discovery found for ${entryPointPath}`);
+		}
+
+		const nodesObj: { [key: string]: IOPCNode } = progress.nodesObj;
+		const variables: string[] = [];
+		const roots: IOPCNode[] = [];
+
+		for (const key of Object.keys(nodesObj)) {
+			const node = nodesObj[key];
+			if (!node || typeof node !== "object") continue;
+			node.children = [];
+			if (node.nodeClass === 2 && node.nodeId != null) variables.push(node.nodeId.toString());
+		}
+
+		for (const key of Object.keys(nodesObj)) {
+			const node = nodesObj[key];
+			if (!node || typeof node !== "object") continue;
+
+			const parent = node.parentId != null ? nodesObj[node.parentId.toString()] : undefined;
+			if (parent) parent.children.push(node);
+			else roots.push(node);
+		}
+
+		const normalizedEntryPoint = normalizePath(`/${entryPointPath}`);
+		const tree = roots.find((node) => normalizePath(node.path || "") === normalizedEntryPoint) || roots[0];
+		if (!tree) throw new Error(`[TEST MODE] saved discovery is empty for ${entryPointPath}`);
+
+		tree.server = server;
+		return { tree, variables };
+	}
+
+	private _buildTreesByGatewayPaths(discovered: IOPCNode[]): IOPCNode[] {
+		type PathTreeNode = {
+			path: string;
+			segment: string;
+			cachedTree?: IOPCNode;
+			children: Map<string, PathTreeNode>;
+		};
+
+		const treesByGateway = new Map<string, IOPCNode[]>();
+		for (const tree of discovered) {
+			if (!tree.server || !tree.path) continue;
+			const gatewayKey = this._getGatewayKey(tree.server as IDiscoverGateway);
+			const gatewayTrees = treesByGateway.get(gatewayKey) || [];
+			gatewayTrees.push(tree);
+			treesByGateway.set(gatewayKey, gatewayTrees);
+		}
+
+		return Array.from(treesByGateway.values()).map((gatewayTrees) => {
+			const commonPath = getDeepestCommonPath(gatewayTrees.map((tree) => tree.path));
+			const commonParts = this._getPathParts(commonPath);
+			const server = gatewayTrees[0].server;
+			const root: PathTreeNode = {
+				path: commonPath,
+				segment: commonParts[commonParts.length - 1] || "Objects",
+				children: new Map(),
+			};
+
+			for (const cachedTree of gatewayTrees) {
+				const pathParts = this._getPathParts(cachedTree.path);
+				let current = root;
+
+				if (pathParts.length === commonParts.length) current.cachedTree = cachedTree;
+				for (let index = commonParts.length; index < pathParts.length; index++) {
+					const segment = pathParts[index];
+					const nodePath = `/${pathParts.slice(0, index + 1).join("/")}`;
+					let child = current.children.get(segment);
+					if (!child) {
+						child = { path: nodePath, segment, children: new Map() };
+						current.children.set(segment, child);
+					}
+
+					current = child;
+					if (index === pathParts.length - 1) current.cachedTree = cachedTree;
+				}
+			}
+
+			const renderNode = (pathNode: PathTreeNode): IOPCNode => {
+				const node = pathNode.cachedTree || {
+					displayName: pathNode.segment.replace(/^\d+:/, ""),
+					browseName: pathNode.segment,
+					nodeId: coerceNodeId(`ns=0;s=OPCUA_TREE:${pathNode.path}`),
+					nodeClass: NodeClass.Object,
+					path: pathNode.path,
+					children: [],
+				};
+				const children = node.children || [];
+
+				for (const childPathNode of pathNode.children.values()) {
+					const child = renderNode(childPathNode);
+					const existingIndex = children.findIndex((existingChild) => normalizePath(existingChild.path || "") === childPathNode.path);
+					if (existingIndex === -1) children.push(child);
+					else children[existingIndex] = child;
+				}
+
+				node.children = children;
+				return node;
+			};
+
+			const tree = renderNode(root);
+			tree.server = server;
+			spinalLog.log(`[${getServerUrl(server)}] tree root: ${tree.displayName}; ${gatewayTrees.length} discovered path(s) merged`);
+			return tree;
+		});
+	}
+
+	private _isTestMode(): boolean {
+		return coerceBoolean(process.env.OPCUA_TEST_MODE);
 	}
 
 	private _getDiscoveryConnectionTimeout(): number {
@@ -383,6 +590,15 @@ class SpinalDiscover extends EventEmitter {
 	}
 
 	private async _getVariablesValues(url: string, variables: IOPCNode[]): Promise<{ [key: string]: { dataType: string; value: any } }> {
+		if (this._isTestMode()) {
+			const cachedValues: { [key: string]: { dataType: string; value: any } } = {};
+			for (const variable of variables) {
+				if (variable.value == null) continue;
+				cachedValues[getNodeKey(variable)] = variable.value;
+			}
+			return cachedValues;
+		}
+
 		const opcuaService: OPCUAService = OPCUAFactory.getOPCUAInstance(url);
 
 		return opcuaService

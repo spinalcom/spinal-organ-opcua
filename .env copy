@@ -10,3 +10,4 @@ OPCUA_SERVER_ENTRYPOINT="/"                     #if empty, the server will disco
 NODEOPCUA_LOG_LEVEL=3  # only display errors
 
 CLEAR_ORGAN_IF_NOT_COMPATIBLE="0" # clear organ if already use load_type version, possbible value 0 | 1
+OPCUA_TEST_MODE=false
