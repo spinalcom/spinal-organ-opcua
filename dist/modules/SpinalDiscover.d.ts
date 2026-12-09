@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { EventEmitter } from "events";
 import { SpinalOPCUADiscoverModel } from "spinal-model-opcua";
 declare class SpinalDiscover extends EventEmitter {

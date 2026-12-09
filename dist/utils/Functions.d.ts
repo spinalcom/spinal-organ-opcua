@@ -1,6 +1,6 @@
 import { SpinalOrganOPCUA, SpinalOPCUADiscoverModel, SpinalOPCUAListener, SpinalOPCUAPilot } from "spinal-model-opcua";
 import { IOPCNode, IServer } from "../interfaces/OPCNode";
-import * as pm2 from "pm2";
+import pm2 = require("pm2");
 export declare const WaitModelReady: () => Promise<boolean>;
 export declare const GetPm2Instance: (organName: string) => Promise<pm2.ProcessDescription | undefined>;
 export declare function bindOrganModels(organModel: SpinalOrganOPCUA): Promise<void>;

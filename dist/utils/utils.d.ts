@@ -5,7 +5,7 @@ import { SpinalNode } from "spinal-env-viewer-graph-service";
 import { SpinalOPCUADiscoverModel } from "spinal-model-opcua";
 export declare function getConfig(): IConfig;
 export declare function convertToBrowseDescription(node: IOPCNode): {
-    nodeId: import("node-opcua").NodeId;
+    nodeId: import("node-opcua", { with: { "resolution-mode": "import" } }).NodeId;
     referenceTypeId: ReferenceTypeIds;
     includeSubtypes: boolean;
     browseDirection: BrowseDirection;

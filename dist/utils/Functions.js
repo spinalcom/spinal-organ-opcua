@@ -22,18 +22,51 @@
  * with this file. If not, see
  * <http://resources.spinalcom.com/licenses.pdf>.
  */
-var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
-    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
-    return new (P || (P = Promise))(function (resolve, reject) {
-        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
-        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
-        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
-        step((generator = generator.apply(thisArg, _arguments || [])).next());
-    });
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.clearOrganModel = exports.consumeBatch = exports.restartProcessById = exports.getServerUrl = exports.getVariablesList = exports.SpinalPilotCallback = exports.SpinalDiscoverCallback = exports.SpinalListnerCallback = exports.bindOrganModels = exports.GetPm2Instance = exports.WaitModelReady = void 0;
-const displayLog_1 = require("./displayLog");
+exports.SpinalPilotCallback = exports.SpinalDiscoverCallback = exports.SpinalListnerCallback = exports.GetPm2Instance = exports.WaitModelReady = void 0;
+exports.bindOrganModels = bindOrganModels;
+exports.getVariablesList = getVariablesList;
+exports.getServerUrl = getServerUrl;
+exports.restartProcessById = restartProcessById;
+exports.consumeBatch = consumeBatch;
+exports.clearOrganModel = clearOrganModel;
+const displayLog_1 = __importDefault(require("./displayLog"));
 const spinal_core_connectorjs_type_1 = require("spinal-core-connectorjs_type");
 const node_opcua_1 = require("node-opcua");
 const spinal_env_viewer_graph_service_1 = require("spinal-env-viewer-graph-service");
@@ -41,10 +74,10 @@ const spinal_connector_service_1 = require("spinal-connector-service");
 const SpinalDiscover_1 = require("../modules/SpinalDiscover");
 const SpinalMonitoring_1 = require("../modules/SpinalMonitoring");
 const SpinalPilot_1 = require("../modules/SpinalPilot");
-const pm2 = require("pm2");
+const pm2 = require("pm2"); // not "import * as": esModuleInterop would copy only own properties, and list/restart are on the prototype
 const utils_1 = require("./utils");
 const clearOrgan_1 = require("./clearOrgan");
-const lodash = require("lodash");
+const lodash = __importStar(require("lodash"));
 const WaitModelReady = () => {
     return new Promise((resolve) => {
         const waitLoop = () => {
@@ -90,58 +123,55 @@ exports.GetPm2Instance = GetPm2Instance;
 ////////////////////////////////////////////////
 ////                 CALLBACKS                //
 ////////////////////////////////////////////////
-function bindOrganModels(organModel) {
-    return __awaiter(this, void 0, void 0, function* () {
-        // if (!organIsCompatible(organModel)) {
-        // 	if (!clearnOrgan()) throw new Error("[bindModels] - Organ model incompatible. Update it or set CLEAR_ORGAN_IF_NOT_COMPATIBLE=1.");
-        // 	spinalLog.log("[bindModels] - Clearing organ model...");
-        // 	await clearOrganModel(organModel);
-        // 	spinalLog.log("[bindModels] - Organ model cleared. Rebinding models...");
-        // }
-        const { discover, listener, pilot } = yield organModel.getModels();
-        if (!discover || !listener || !pilot) {
-            throw new Error("[bindModels] - Organ model is missing one or more required models (discover, listener, pilot).");
-        }
-        const listenerAlreadyBinded = new Set();
-        const discoverAlreadyBinded = new Set();
-        ////////////////
-        //bind discover model[discover]
-        ////////////////
-        bindDiscoverModel(discover, organModel, discoverAlreadyBinded);
-        ///////////////
-        //  bind pilot model [write value to bacnet device]
-        ///////////////
-        bindPilotModel(pilot, organModel);
-        ////////////
-        //  bind listener model [monitoring bacnet device]
-        ////////////
-        bindListenerModel(listener, organModel, listenerAlreadyBinded);
-    });
+async function bindOrganModels(organModel) {
+    // if (!organIsCompatible(organModel)) {
+    // 	if (!clearnOrgan()) throw new Error("[bindModels] - Organ model incompatible. Update it or set CLEAR_ORGAN_IF_NOT_COMPATIBLE=1.");
+    // 	spinalLog.log("[bindModels] - Clearing organ model...");
+    // 	await clearOrganModel(organModel);
+    // 	spinalLog.log("[bindModels] - Organ model cleared. Rebinding models...");
+    // }
+    const { discover, listener, pilot } = await organModel.getModels();
+    if (!discover || !listener || !pilot) {
+        throw new Error("[bindModels] - Organ model is missing one or more required models (discover, listener, pilot).");
+    }
+    const listenerAlreadyBinded = new Set();
+    const discoverAlreadyBinded = new Set();
+    ////////////////
+    //bind discover model[discover]
+    ////////////////
+    bindDiscoverModel(discover, organModel, discoverAlreadyBinded);
+    ///////////////
+    //  bind pilot model [write value to bacnet device]
+    ///////////////
+    bindPilotModel(pilot, organModel);
+    ////////////
+    //  bind listener model [monitoring bacnet device]
+    ////////////
+    bindListenerModel(listener, organModel, listenerAlreadyBinded);
 }
-exports.bindOrganModels = bindOrganModels;
 function bindListenerModel(listenerModel, organModel, listenerAlreadyBinded) {
-    if (!(listenerModel === null || listenerModel === void 0 ? void 0 : listenerModel.modification_date))
+    if (!listenerModel?.modification_date)
         return;
-    listenerModel.modification_date.bind(() => __awaiter(this, void 0, void 0, function* () {
-        const listenerList = yield organModel.getListenerModelFromGraph();
+    listenerModel.modification_date.bind(async () => {
+        const listenerList = await organModel.getListenerModelFromGraph();
         if (!listenerList)
             return;
         for (let i = 0; i < listenerList.length; i++) {
             const spinalListenerModel = listenerList[i];
             if (listenerAlreadyBinded.has(spinalListenerModel._server_id))
                 continue;
-            yield (0, exports.SpinalListnerCallback)(spinalListenerModel, organModel);
+            await (0, exports.SpinalListnerCallback)(spinalListenerModel, organModel);
             listenerAlreadyBinded.add(spinalListenerModel._server_id);
         }
-    }), true);
+    }, true);
 }
 function bindDiscoverModel(discoverModel, organModel, discoverAlreadyBinded) {
-    discoverModel.modification_date.bind(() => __awaiter(this, void 0, void 0, function* () {
-        const discoverList = yield organModel.getDiscoverModelFromGraph();
+    discoverModel.modification_date.bind(async () => {
+        const discoverList = await organModel.getDiscoverModelFromGraph();
         if (!discoverList)
             return;
         for (const spinalDiscoverModel of discoverList) {
-            const serverId = spinalDiscoverModel === null || spinalDiscoverModel === void 0 ? void 0 : spinalDiscoverModel._server_id;
+            const serverId = spinalDiscoverModel?._server_id;
             if (typeof serverId !== "number")
                 continue;
             if (discoverAlreadyBinded.has(serverId))
@@ -149,55 +179,50 @@ function bindDiscoverModel(discoverModel, organModel, discoverAlreadyBinded) {
             (0, exports.SpinalDiscoverCallback)(spinalDiscoverModel, organModel);
             discoverAlreadyBinded.add(serverId);
         }
-    }));
+    });
 }
 function bindPilotModel(pilotModel, organModel) {
-    if (!(pilotModel === null || pilotModel === void 0 ? void 0 : pilotModel.modification_date))
+    if (!pilotModel?.modification_date)
         return;
-    pilotModel.modification_date.bind(() => __awaiter(this, void 0, void 0, function* () {
-        const pilotList = yield organModel.getPilotModelFromGraph();
+    pilotModel.modification_date.bind(async () => {
+        const pilotList = await organModel.getPilotModelFromGraph();
         if (!pilotList)
             return;
         for (const spinalPilotModel of pilotList) {
             (0, exports.SpinalPilotCallback)(spinalPilotModel, organModel);
         }
-    }), true);
+    }, true);
 }
-function checkOrgan(spinalOrgan, organId) {
-    var _a;
-    return __awaiter(this, void 0, void 0, function* () {
-        try {
-            if (!organId)
-                return false;
-            yield (0, exports.WaitModelReady)();
-            let spinalDisoverModelOrgan = yield spinalOrgan.getOrgan();
-            if (spinalDisoverModelOrgan instanceof spinal_env_viewer_graph_service_1.SpinalNode) {
-                spinalDisoverModelOrgan = yield spinalDisoverModelOrgan.getElement(true);
-            }
-            return !!(organId === ((_a = spinalDisoverModelOrgan.id) === null || _a === void 0 ? void 0 : _a.get()));
-        }
-        catch (error) {
+async function checkOrgan(spinalOrgan, organId) {
+    try {
+        if (!organId)
             return false;
+        await (0, exports.WaitModelReady)();
+        let spinalDisoverModelOrgan = await spinalOrgan.getOrgan();
+        if (spinalDisoverModelOrgan instanceof spinal_env_viewer_graph_service_1.SpinalNode) {
+            spinalDisoverModelOrgan = await spinalDisoverModelOrgan.getElement(true);
         }
-    });
+        return !!(organId === spinalDisoverModelOrgan.id?.get());
+    }
+    catch (error) {
+        return false;
+    }
 }
-const SpinalListnerCallback = (spinalListenerModel, organModel) => __awaiter(void 0, void 0, void 0, function* () {
-    var _a;
-    const itsForme = yield checkOrgan(spinalListenerModel, (_a = organModel.id) === null || _a === void 0 ? void 0 : _a.get());
+const SpinalListnerCallback = async (spinalListenerModel, organModel) => {
+    const itsForme = await checkOrgan(spinalListenerModel, organModel.id?.get());
     if (itsForme)
         SpinalMonitoring_1.spinalMonitoring.addToDeviceToMonitorQueue(spinalListenerModel);
-});
+};
 exports.SpinalListnerCallback = SpinalListnerCallback;
-const SpinalDiscoverCallback = (spinalDisoverModel, organModel) => __awaiter(void 0, void 0, void 0, function* () {
-    var _b, _c;
+const SpinalDiscoverCallback = async (spinalDisoverModel, organModel) => {
     try {
-        const itsForme = yield checkOrgan(spinalDisoverModel, (_b = organModel.id) === null || _b === void 0 ? void 0 : _b.get());
+        const itsForme = await checkOrgan(spinalDisoverModel, organModel.id?.get());
         if (!itsForme)
             return false;
         // Check if model is not timeout.
         const minute = 2 * (60 * 1000);
         const time = Date.now();
-        const creation = ((_c = spinalDisoverModel.creation) === null || _c === void 0 ? void 0 : _c.get()) || 0;
+        const creation = spinalDisoverModel.creation?.get() || 0;
         const state = spinalDisoverModel.state.get();
         const timeout = time - creation >= minute;
         // Check if model is not timeout.
@@ -209,22 +234,21 @@ const SpinalDiscoverCallback = (spinalDisoverModel, organModel) => __awaiter(voi
         spinalDisoverModel.changeState(spinal_connector_service_1.STATES.timeout);
         return spinalDisoverModel.removeFromGraph();
     }
-});
+};
 exports.SpinalDiscoverCallback = SpinalDiscoverCallback;
-const SpinalPilotCallback = (spinalPilotModel, organModel) => __awaiter(void 0, void 0, void 0, function* () {
-    var _d;
+const SpinalPilotCallback = async (spinalPilotModel, organModel) => {
     try {
-        const itsForme = yield checkOrgan(spinalPilotModel, (_d = organModel.id) === null || _d === void 0 ? void 0 : _d.get());
+        const itsForme = await checkOrgan(spinalPilotModel, organModel.id?.get());
         if (!itsForme)
             return;
         const spinalPilot = new SpinalPilot_1.SpinalPilot(spinalPilotModel);
-        yield spinalPilot.sendPilotToServer();
+        await spinalPilot.sendPilotToServer();
     }
     catch (error) {
-        spinalPilotModel === null || spinalPilotModel === void 0 ? void 0 : spinalPilotModel.setErrorMode();
-        yield (spinalPilotModel === null || spinalPilotModel === void 0 ? void 0 : spinalPilotModel.removeFromNode());
+        spinalPilotModel?.setErrorMode();
+        await spinalPilotModel?.removeFromNode();
     }
-});
+};
 exports.SpinalPilotCallback = SpinalPilotCallback;
 function getVariablesList(tree) {
     const variables = [];
@@ -240,16 +264,13 @@ function getVariablesList(tree) {
         }
     }
 }
-exports.getVariablesList = getVariablesList;
 function getServerUrl(serverInfo) {
-    var _a, _b, _c, _d;
     const prefix = "opc.tcp://";
-    const ip = (_a = (serverInfo.address || serverInfo.ip)) === null || _a === void 0 ? void 0 : _a.trim();
-    const port = (_c = (_b = serverInfo.port) === null || _b === void 0 ? void 0 : _b.toString()) === null || _c === void 0 ? void 0 : _c.trim();
-    let endpoint = (_d = (serverInfo.endpoint || "")) === null || _d === void 0 ? void 0 : _d.trim();
+    const ip = (serverInfo.address || serverInfo.ip)?.trim();
+    const port = serverInfo.port?.toString()?.trim();
+    let endpoint = (serverInfo.endpoint || "")?.trim();
     return (0, utils_1.normalizePath)(`${prefix}/${ip}:${port}/${endpoint}`);
 }
-exports.getServerUrl = getServerUrl;
 function restartProcessById(instanceId) {
     return new Promise((resolve, reject) => {
         pm2.restart(instanceId, (err) => {
@@ -259,38 +280,31 @@ function restartProcessById(instanceId) {
         });
     });
 }
-exports.restartProcessById = restartProcessById;
-function consumeBatch(functions, batchSize) {
-    return __awaiter(this, void 0, void 0, function* () {
-        if (!functions.length)
-            return [];
-        const safeBatchSize = Math.max(1, batchSize);
-        const chunks = lodash.chunk(functions, safeBatchSize);
-        const result = [];
-        for (const chunk of chunks) {
-            const chunkResults = yield Promise.allSettled(chunk.map((fn) => fn()));
-            result.push(...chunkResults);
-        }
-        return result.reduce((acc, item) => {
-            if (item.status === "fulfilled")
-                acc.push(item.value);
-            return acc;
-        }, []);
-    });
+async function consumeBatch(functions, batchSize) {
+    if (!functions.length)
+        return [];
+    const safeBatchSize = Math.max(1, batchSize);
+    const chunks = lodash.chunk(functions, safeBatchSize);
+    const result = [];
+    for (const chunk of chunks) {
+        const chunkResults = await Promise.allSettled(chunk.map((fn) => fn()));
+        result.push(...chunkResults);
+    }
+    return result.reduce((acc, item) => {
+        if (item.status === "fulfilled")
+            acc.push(item.value);
+        return acc;
+    }, []);
 }
-exports.consumeBatch = consumeBatch;
 function organIsCompatible(organModel) {
     if (organModel.discover instanceof spinal_connector_service_1.ModelsInfo && organModel.listener instanceof spinal_connector_service_1.ModelsInfo && organModel.pilot instanceof spinal_connector_service_1.ModelsInfo)
         return true;
     return false;
 }
-function clearOrganModel(organModel) {
-    return __awaiter(this, void 0, void 0, function* () {
-        return (0, clearOrgan_1.clearOrgan)(organModel).catch((err) => {
-            displayLog_1.default.error("[clearOrganModel] - Error clearing organ model:", err);
-            process.exit(1);
-        });
+async function clearOrganModel(organModel) {
+    return (0, clearOrgan_1.clearOrgan)(organModel).catch((err) => {
+        displayLog_1.default.error("[clearOrganModel] - Error clearing organ model:", err);
+        process.exit(1);
     });
 }
-exports.clearOrganModel = clearOrganModel;
 //# sourceMappingURL=Functions.js.map

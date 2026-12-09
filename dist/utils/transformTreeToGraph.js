@@ -1,33 +1,29 @@
 "use strict";
-var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
-    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
-    return new (P || (P = Promise))(function (resolve, reject) {
-        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
-        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
-        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
-        step((generator = generator.apply(thisArg, _arguments || [])).next());
-    });
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getNodeAlreadyCreated = exports.createExistingDeviceIndex = exports._transformTreeToGraphRecursively = void 0;
+exports._transformTreeToGraphRecursively = _transformTreeToGraphRecursively;
+exports.createExistingDeviceIndex = createExistingDeviceIndex;
+exports.getNodeAlreadyCreated = getNodeAlreadyCreated;
 const spinal_env_viewer_graph_service_1 = require("spinal-env-viewer-graph-service");
 const spinal_model_bmsnetwork_1 = require("spinal-model-bmsnetwork");
 const spinal_env_viewer_plugin_documentation_service_1 = require("spinal-env-viewer-plugin-documentation-service");
 const node_opcua_1 = require("node-opcua");
-const OPCUAService_1 = require("./OPCUAService");
+const OPCUAService_1 = __importDefault(require("./OPCUAService"));
 const utils_1 = require("./utils");
 function createGraphOperationLimiter(maxConcurrent) {
     let activeOperations = 0;
     const waitingOperations = [];
-    return (operation) => __awaiter(this, void 0, void 0, function* () {
+    return async (operation) => {
         if (activeOperations >= maxConcurrent) {
-            yield new Promise((resolve) => waitingOperations.push(resolve));
+            await new Promise((resolve) => waitingOperations.push(resolve));
         }
         else {
             activeOperations++;
         }
         try {
-            return yield operation();
+            return await operation();
         }
         finally {
             const nextOperation = waitingOperations.shift();
@@ -36,38 +32,34 @@ function createGraphOperationLimiter(maxConcurrent) {
             else
                 activeOperations--;
         }
+    };
+}
+async function _transformTreeToGraphRecursively(context, opcNode, nodesAlreadyCreated, parent, values = {}, depth = 0, limiter) {
+    const operationLimiter = limiter || createGraphOperationLimiter(10);
+    const { node, relation, alreadyExist } = await operationLimiter(() => getNodeAndRelation(opcNode, nodesAlreadyCreated, values, depth));
+    const { children, attributes } = _formatTree(opcNode);
+    if (attributes && attributes.length > 0)
+        await operationLimiter(() => _createNodeAttributes(node, attributes, values));
+    if (parent && !alreadyExist) {
+        await operationLimiter(() => parent.addChildInContext(node, relation, spinal_env_viewer_graph_service_1.SPINAL_RELATION_PTR_LST_TYPE, context));
+    }
+    const promises = (children || []).map(async (el) => {
+        const childNodeInfo = await _transformTreeToGraphRecursively(context, el, nodesAlreadyCreated, node, values, depth + 1, operationLimiter);
+        return childNodeInfo;
+    });
+    return Promise.all(promises).then((result) => {
+        return { node, relation, alreadyExist };
     });
 }
-function _transformTreeToGraphRecursively(context, opcNode, nodesAlreadyCreated, parent, values = {}, depth = 0, limiter) {
-    return __awaiter(this, void 0, void 0, function* () {
-        const operationLimiter = limiter || createGraphOperationLimiter(10);
-        const { node, relation, alreadyExist } = yield operationLimiter(() => getNodeAndRelation(opcNode, nodesAlreadyCreated, values, depth));
-        const { children, attributes } = _formatTree(opcNode);
-        if (attributes && attributes.length > 0)
-            yield operationLimiter(() => _createNodeAttributes(node, attributes, values));
-        if (parent && !alreadyExist) {
-            yield operationLimiter(() => parent.addChildInContext(node, relation, spinal_env_viewer_graph_service_1.SPINAL_RELATION_PTR_LST_TYPE, context));
-        }
-        const promises = (children || []).map((el) => __awaiter(this, void 0, void 0, function* () {
-            const childNodeInfo = yield _transformTreeToGraphRecursively(context, el, nodesAlreadyCreated, node, values, depth + 1, operationLimiter);
-            return childNodeInfo;
-        }));
-        return Promise.all(promises).then((result) => {
-            return { node, relation, alreadyExist };
-        });
-    });
-}
-exports._transformTreeToGraphRecursively = _transformTreeToGraphRecursively;
 function createDeviceIndexKey(address, port, endpoint, nodeKey) {
     return JSON.stringify([address.trim().toLowerCase(), String(port), (0, utils_1.normalizePath)(`/${endpoint || ""}`), nodeKey]);
 }
 function createExistingDeviceIndex(devices) {
-    var _a, _b, _c, _d, _e, _f, _g;
     const index = new Map();
     for (const device of devices) {
-        const address = (_b = (_a = device.info.server) === null || _a === void 0 ? void 0 : _a.address) === null || _b === void 0 ? void 0 : _b.get();
-        const port = (_d = (_c = device.info.server) === null || _c === void 0 ? void 0 : _c.port) === null || _d === void 0 ? void 0 : _d.get();
-        const endpoint = ((_g = (_f = (_e = device.info.server) === null || _e === void 0 ? void 0 : _e.endpoint) === null || _f === void 0 ? void 0 : _f.get) === null || _g === void 0 ? void 0 : _g.call(_f)) || "";
+        const address = device.info.server?.address?.get();
+        const port = device.info.server?.port?.get();
+        const endpoint = device.info.server?.endpoint?.get?.() || "";
         const key = (0, utils_1.getNodeKey)(device.info.get());
         if (address == null || port == null || !key)
             continue;
@@ -75,61 +67,53 @@ function createExistingDeviceIndex(devices) {
     }
     return index;
 }
-exports.createExistingDeviceIndex = createExistingDeviceIndex;
-function getNodeAlreadyCreated(context, network, opcNode, deviceIndex) {
-    var _a;
-    return __awaiter(this, void 0, void 0, function* () {
-        const index = deviceIndex || createExistingDeviceIndex(yield network.getChildrenInContext(context));
-        const serverInfo = opcNode.server;
-        const address = serverInfo === null || serverInfo === void 0 ? void 0 : serverInfo.address;
-        const port = serverInfo === null || serverInfo === void 0 ? void 0 : serverInfo.port;
-        const endpoint = (serverInfo === null || serverInfo === void 0 ? void 0 : serverInfo.endpoint) || "";
-        if (address == null || port == null)
-            return {};
-        const pathKey = (0, utils_1.normalizePath)(opcNode.path || "");
-        const device = index.get(createDeviceIndexKey(address, port, endpoint, pathKey)) || index.get(createDeviceIndexKey(address, port, endpoint, (_a = opcNode === null || opcNode === void 0 ? void 0 : opcNode.nodeId) === null || _a === void 0 ? void 0 : _a.toString()));
-        if (!device)
-            return {}; // If no device found, return an empty object
-        const info = device.info.get();
-        const key = (0, utils_1.getNodeKey)(info);
-        const obj = { [key]: device };
-        return device
-            .findInContext(context, (node) => {
-            const info = node.info.get();
-            const nodeKey = (0, utils_1.getNodeKey)(info);
-            if (nodeKey)
-                obj[nodeKey] = node;
-            return true;
-        })
-            .then(() => {
-            return obj;
-        });
+async function getNodeAlreadyCreated(context, network, opcNode, deviceIndex) {
+    const index = deviceIndex || createExistingDeviceIndex(await network.getChildrenInContext(context));
+    const serverInfo = opcNode.server;
+    const address = serverInfo?.address;
+    const port = serverInfo?.port;
+    const endpoint = serverInfo?.endpoint || "";
+    if (address == null || port == null)
+        return {};
+    const pathKey = (0, utils_1.normalizePath)(opcNode.path || "");
+    const device = index.get(createDeviceIndexKey(address, port, endpoint, pathKey)) || index.get(createDeviceIndexKey(address, port, endpoint, opcNode?.nodeId?.toString()));
+    if (!device)
+        return {}; // If no device found, return an empty object
+    const info = device.info.get();
+    const key = (0, utils_1.getNodeKey)(info);
+    const obj = { [key]: device };
+    return device
+        .findInContext(context, (node) => {
+        const info = node.info.get();
+        const nodeKey = (0, utils_1.getNodeKey)(info);
+        if (nodeKey)
+            obj[nodeKey] = node;
+        return true;
+    })
+        .then(() => {
+        return obj;
     });
 }
-exports.getNodeAlreadyCreated = getNodeAlreadyCreated;
-function getNodeAndRelation(opcNode, nodesAlreadyCreated, values = {}, depth = 0) {
-    return __awaiter(this, void 0, void 0, function* () {
-        const key = (0, utils_1.getNodeKey)(opcNode);
-        let spinalNode = nodesAlreadyCreated[key];
-        if (!spinalNode) {
-            // If the node does not exist, create it
-            if (depth == 0)
-                return _generateDevice(opcNode);
-            return _generateNodeAndRelation(opcNode, values);
-        }
-        else {
-            _updateNodeInfo(spinalNode, opcNode);
-        }
-        const relation = _getNodeRelationName(spinalNode.getType().get());
-        const data = values[key];
-        yield _changeValueAndDataType(spinalNode, data);
-        return { node: spinalNode, relation, alreadyExist: true };
-    });
+async function getNodeAndRelation(opcNode, nodesAlreadyCreated, values = {}, depth = 0) {
+    const key = (0, utils_1.getNodeKey)(opcNode);
+    let spinalNode = nodesAlreadyCreated[key];
+    if (!spinalNode) {
+        // If the node does not exist, create it
+        if (depth == 0)
+            return _generateDevice(opcNode);
+        return _generateNodeAndRelation(opcNode, values);
+    }
+    else {
+        _updateNodeInfo(spinalNode, opcNode);
+    }
+    const relation = _getNodeRelationName(spinalNode.getType().get());
+    const data = values[key];
+    await _changeValueAndDataType(spinalNode, data);
+    return { node: spinalNode, relation, alreadyExist: true };
 }
 function _updateNodeInfo(spinalNode, opcNode) {
-    var _a;
     spinalNode.info.name.set(opcNode.displayName || opcNode.browseName);
-    spinalNode.info.idNetwork.set((_a = opcNode === null || opcNode === void 0 ? void 0 : opcNode.nodeId) === null || _a === void 0 ? void 0 : _a.toString());
+    spinalNode.info.idNetwork.set(opcNode?.nodeId?.toString());
     spinalNode.info.path.set((0, utils_1.normalizePath)(opcNode.path || ""));
     if (spinalNode.info.displayName)
         spinalNode.info.displayName.set(opcNode.displayName || opcNode.browseName);
@@ -138,10 +122,9 @@ function _updateNodeInfo(spinalNode, opcNode) {
     return spinalNode;
 }
 function _generateNodeAndRelation(node, values = {}) {
-    var _a;
     let element;
     let param = {
-        id: (_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString(),
+        id: node?.nodeId?.toString(),
         name: node.displayName,
         path: (0, utils_1.normalizePath)(node.path || ""),
         displayName: node.displayName || node.browseName,
@@ -150,13 +133,24 @@ function _generateNodeAndRelation(node, values = {}) {
     if (OPCUAService_1.default.isVariable(node)) {
         const key = (0, utils_1.getNodeKey)(node);
         const dataValue = values[key];
-        param = Object.assign(Object.assign({}, param), { typeId: "", nodeTypeName: spinal_model_bmsnetwork_1.SpinalBmsEndpoint.nodeTypeName, type: spinal_model_bmsnetwork_1.SpinalBmsEndpoint.nodeTypeName, 
+        param = {
+            ...param,
+            typeId: "",
+            nodeTypeName: spinal_model_bmsnetwork_1.SpinalBmsEndpoint.nodeTypeName,
+            type: spinal_model_bmsnetwork_1.SpinalBmsEndpoint.nodeTypeName,
             // currentValue: dataValue?.value || "null", // may be bad if value is boolean
-            currentValue: dataValue === null || dataValue === void 0 ? void 0 : dataValue.value, dataType: (dataValue === null || dataValue === void 0 ? void 0 : dataValue.dataType) || "", unit: "" });
+            currentValue: dataValue?.value,
+            dataType: dataValue?.dataType || "",
+            unit: "",
+        };
         element = new spinal_model_bmsnetwork_1.SpinalBmsEndpoint(param);
     }
     else {
-        param = Object.assign(Object.assign({}, param), { nodeTypeName: spinal_model_bmsnetwork_1.SpinalBmsEndpointGroup.nodeTypeName, type: spinal_model_bmsnetwork_1.SpinalBmsEndpointGroup.nodeTypeName });
+        param = {
+            ...param,
+            nodeTypeName: spinal_model_bmsnetwork_1.SpinalBmsEndpointGroup.nodeTypeName,
+            type: spinal_model_bmsnetwork_1.SpinalBmsEndpointGroup.nodeTypeName,
+        };
         element = new spinal_model_bmsnetwork_1.SpinalBmsEndpointGroup(param);
     }
     const spinalNode = new spinal_env_viewer_graph_service_1.SpinalNode(param.name, param.type, element);
@@ -169,20 +163,19 @@ function _generateNodeAndRelation(node, values = {}) {
     return { node: spinalNode, relation: _getNodeRelationName(param.type), alreadyExist: false };
 }
 function _generateDevice(node) {
-    var _a, _b, _c, _d, _e, _f, _g;
     let param = {
-        id: (_a = node === null || node === void 0 ? void 0 : node.nodeId) === null || _a === void 0 ? void 0 : _a.toString(),
+        id: node?.nodeId?.toString(),
         name: node.displayName,
         type: spinal_model_bmsnetwork_1.SpinalBmsDevice.nodeTypeName,
         path: node.path,
         nodeTypeName: spinal_model_bmsnetwork_1.SpinalBmsDevice.nodeTypeName,
         server: {
-            address: (_b = node.server) === null || _b === void 0 ? void 0 : _b.address,
-            port: (_c = node.server) === null || _c === void 0 ? void 0 : _c.port,
-            endpoint: ((_d = node.server) === null || _d === void 0 ? void 0 : _d.endpoint) || "",
+            address: node.server?.address,
+            port: node.server?.port,
+            endpoint: node.server?.endpoint || "",
         },
-        displayName: node === null || node === void 0 ? void 0 : node.displayName,
-        browseName: node === null || node === void 0 ? void 0 : node.browseName,
+        displayName: node?.displayName,
+        browseName: node?.browseName,
     };
     let element = new spinal_model_bmsnetwork_1.SpinalBmsDevice(param);
     const spinalNode = new spinal_env_viewer_graph_service_1.SpinalNode(param.name, param.type, element);
@@ -192,9 +185,9 @@ function _generateDevice(node) {
         browseName: element.browseName || "",
         path: element.path,
         server: {
-            address: (_e = node.server) === null || _e === void 0 ? void 0 : _e.address,
-            port: (_f = node.server) === null || _f === void 0 ? void 0 : _f.port,
-            endpoint: ((_g = node.server) === null || _g === void 0 ? void 0 : _g.endpoint) || "",
+            address: node.server?.address,
+            port: node.server?.port,
+            endpoint: node.server?.endpoint || "",
         },
     });
     return { node: spinalNode, relation: _getNodeRelationName(param.type), alreadyExist: false };
@@ -227,13 +220,12 @@ function _formatTree(tree) {
     return result;
 }
 function _createNodeAttributes(node, attributes, values = {}) {
-    var _a;
     const categoryName = "OPC Attributes";
     //[TODO] use createOrUpdateAttrsAndCategories
     const formatted = {};
     for (const attr of attributes) {
         const key = (0, utils_1.getNodeKey)(attr);
-        const value = ((_a = values[key]) === null || _a === void 0 ? void 0 : _a.value) || "";
+        const value = values[key]?.value || "";
         if (attr.displayName)
             formatted[attr.displayName] = value;
     }
@@ -241,18 +233,16 @@ function _createNodeAttributes(node, attributes, values = {}) {
         return result;
     });
 }
-function _changeValueAndDataType(node, data) {
-    return __awaiter(this, void 0, void 0, function* () {
-        const element = yield node.getElement(true);
-        if (typeof element.currentValue === "undefined")
-            element.add_attr({ currentValue: data === null || data === void 0 ? void 0 : data.value });
-        else
-            element.currentValue.set(data === null || data === void 0 ? void 0 : data.value);
-        // element.mod_attr("dataType", data?.dataType || "");
-        if (typeof element.dataType === "undefined")
-            element.add_attr({ dataType: (data === null || data === void 0 ? void 0 : data.dataType) || "" });
-        else
-            element.dataType.set((data === null || data === void 0 ? void 0 : data.dataType) || "");
-    });
+async function _changeValueAndDataType(node, data) {
+    const element = await node.getElement(true);
+    if (typeof element.currentValue === "undefined")
+        element.add_attr({ currentValue: data?.value });
+    else
+        element.currentValue.set(data?.value);
+    // element.mod_attr("dataType", data?.dataType || "");
+    if (typeof element.dataType === "undefined")
+        element.add_attr({ dataType: data?.dataType || "" });
+    else
+        element.dataType.set(data?.dataType || "");
 }
 //# sourceMappingURL=transformTreeToGraph.js.map

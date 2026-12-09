@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { UserIdentityInfo, NodeId, DataValue, ClientMonitoredItemBase } from "node-opcua";
 import { EventEmitter } from "events";
 import { IOPCNode } from "../interfaces/OPCNode";

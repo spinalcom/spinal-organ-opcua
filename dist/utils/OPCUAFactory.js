@@ -1,8 +1,12 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.OPCUAFactory = void 0;
-const OPCUAService_1 = require("./OPCUAService");
+const OPCUAService_1 = __importDefault(require("./OPCUAService"));
 class OPCUAFactory {
+    static { this.services = {}; }
     static getOPCUAInstance(url, model) {
         if (this.services[url]) {
             if (model)
@@ -20,6 +24,5 @@ class OPCUAFactory {
     }
 }
 exports.OPCUAFactory = OPCUAFactory;
-OPCUAFactory.services = {};
 exports.default = OPCUAFactory;
 //# sourceMappingURL=OPCUAFactory.js.map

@@ -11,7 +11,7 @@ The purpose of this organ is to connect a client using OPC UA protocol with the 
 
 ## prerequisites
 
-spinal-organ-opcua requires at less : - node version 20+ - npm version 10+
+spinal-organ-opcua requires at less : - node version 24+ - npm version 11+
 
 ## Usage
 

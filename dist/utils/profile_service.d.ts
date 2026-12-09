@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { SpinalNode } from "spinal-env-viewer-graph-service";
 import { IProfile } from "../interfaces/IProfile";
 import { EventEmitter } from "events";

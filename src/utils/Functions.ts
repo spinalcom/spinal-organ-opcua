@@ -33,7 +33,7 @@ import { IOPCNode, IServer } from "../interfaces/OPCNode";
 import { discover } from "../modules/SpinalDiscover";
 import { spinalMonitoring } from "../modules/SpinalMonitoring";
 import { SpinalPilot } from "../modules/SpinalPilot";
-import * as pm2 from "pm2";
+import pm2 = require("pm2"); // not "import * as": esModuleInterop would copy only own properties, and list/restart are on the prototype
 import { normalizePath } from "./utils";
 import { clearOrgan } from "./clearOrgan";
 import * as lodash from "lodash";

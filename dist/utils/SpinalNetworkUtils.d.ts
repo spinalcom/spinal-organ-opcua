@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { SpinalDevice } from "../modules/SpinalDevice";
 import { EventEmitter } from "stream";
 import { SpinalOPCUAListener } from "spinal-model-opcua";

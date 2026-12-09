@@ -6,7 +6,7 @@ import * as path from "path";
 import { config as dotenvConfig } from "dotenv";
 import { OPCUA_ORGAN_STATES, SpinalOPCUADiscoverModel } from "spinal-model-opcua";
 
-dotenvConfig({ path: path.resolve(__dirname, "../../.env"), override: true });
+dotenvConfig({ path: path.resolve(__dirname, "../../.env"), override: true, quiet: true });
 
 export function getConfig(): IConfig {
 	return {

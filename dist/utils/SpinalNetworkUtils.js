@@ -1,12 +1,6 @@
 "use strict";
-var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
-    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
-    return new (P || (P = Promise))(function (resolve, reject) {
-        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
-        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
-        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
-        step((generator = generator.apply(thisArg, _arguments || [])).next());
-    });
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SpinalNetworkUtils = void 0;
@@ -14,7 +8,7 @@ const profile_service_1 = require("./profile_service");
 const SpinalDevice_1 = require("../modules/SpinalDevice");
 const stream_1 = require("stream");
 const Functions_1 = require("./Functions");
-const displayLog_1 = require("./displayLog");
+const displayLog_1 = __importDefault(require("./displayLog"));
 class SpinalNetworkUtils extends stream_1.EventEmitter {
     constructor() {
         super();
@@ -24,59 +18,51 @@ class SpinalNetworkUtils extends stream_1.EventEmitter {
             this.instance = new SpinalNetworkUtils();
         return this.instance;
     }
-    initAllListenersModels(spinalListenerModels) {
-        return __awaiter(this, void 0, void 0, function* () {
-            const startTime = Date.now();
-            const listenerData = yield this._getSpinalListenerData(spinalListenerModels);
-            const profiles = {};
-            const devicesPromises = [];
-            for (const data of listenerData) {
-                const { profile } = data;
-                if (!profiles[profile.getId().get()]) {
-                    profiles[profile.getId().get()] = () => profile_service_1.OPCUAProfileService.getInstance().initProfile(profile);
-                }
-                devicesPromises.push(() => this.initSpinalListenerModel(data));
+    async initAllListenersModels(spinalListenerModels) {
+        const startTime = Date.now();
+        const listenerData = await this._getSpinalListenerData(spinalListenerModels);
+        const profiles = {};
+        const devicesPromises = [];
+        for (const data of listenerData) {
+            const { profile } = data;
+            if (!profiles[profile.getId().get()]) {
+                profiles[profile.getId().get()] = () => profile_service_1.OPCUAProfileService.getInstance().initProfile(profile);
             }
-            return (0, Functions_1.consumeBatch)(devicesPromises, 10).then((devicesResults) => __awaiter(this, void 0, void 0, function* () {
-                const endTime = Date.now();
-                displayLog_1.default.log(`All listener models initialized`);
-                displayLog_1.default.log(`Starting to initialize profiles...`);
-                const profilePromises = Object.values(profiles);
-                yield (0, Functions_1.consumeBatch)(profilePromises, 10);
-                displayLog_1.default.log(`All profiles initialized`);
-                return devicesResults.filter((device) => device !== null);
-            }));
+            devicesPromises.push(() => this.initSpinalListenerModel(data));
+        }
+        return (0, Functions_1.consumeBatch)(devicesPromises, 10).then(async (devicesResults) => {
+            const endTime = Date.now();
+            displayLog_1.default.log(`All listener models initialized`);
+            displayLog_1.default.log(`Starting to initialize profiles...`);
+            const profilePromises = Object.values(profiles);
+            await (0, Functions_1.consumeBatch)(profilePromises, 10);
+            displayLog_1.default.log(`All profiles initialized`);
+            return devicesResults.filter((device) => device !== null);
         });
     }
-    getListenerData(spinalListenerModel) {
-        var _a;
-        return __awaiter(this, void 0, void 0, function* () {
-            const { context, device, profile, network } = yield spinalListenerModel.getAllData();
-            const listenerIsValid = yield this._checkIfListenerModelIsValid(spinalListenerModel, device);
-            if (!listenerIsValid) {
-                displayLog_1.default.warn(`${device.getName().get()} listener model in info is not valid. Please check the device connection.`);
-                return null;
-            }
-            const serverinfo = ((_a = device.info.server) === null || _a === void 0 ? void 0 : _a.get()) || {};
-            return { context, device, profile, network, serverinfo, model: spinalListenerModel };
-        });
+    async getListenerData(spinalListenerModel) {
+        const { context, device, profile, network } = await spinalListenerModel.getAllData();
+        const listenerIsValid = await this._checkIfListenerModelIsValid(spinalListenerModel, device);
+        if (!listenerIsValid) {
+            displayLog_1.default.warn(`${device.getName().get()} listener model in info is not valid. Please check the device connection.`);
+            return null;
+        }
+        const serverinfo = device.info.server?.get() || {};
+        return { context, device, profile, network, serverinfo, model: spinalListenerModel };
     }
-    initSpinalListenerModel(data) {
-        var _a;
-        return __awaiter(this, void 0, void 0, function* () {
-            const { context, device, profile, network, model } = data;
-            try {
-                const serverinfo = ((_a = device.info.server) === null || _a === void 0 ? void 0 : _a.get()) || {};
-                // const profileData = await OPCUAProfileService.getInstance().initProfile(profile);
-                const spinalDevice = new SpinalDevice_1.SpinalDevice(serverinfo, context, network, device, model, profile.getId().get());
-                // await spinalDevice.init();
-                return spinalDevice;
-            }
-            catch (error) {
-                displayLog_1.default.error(`[initSpinalListenerModel] - Error initializing ${device.getName().get()} due to: ${error.message}`);
-                return null;
-            }
-        });
+    async initSpinalListenerModel(data) {
+        const { context, device, profile, network, model } = data;
+        try {
+            const serverinfo = device.info.server?.get() || {};
+            // const profileData = await OPCUAProfileService.getInstance().initProfile(profile);
+            const spinalDevice = new SpinalDevice_1.SpinalDevice(serverinfo, context, network, device, model, profile.getId().get());
+            // await spinalDevice.init();
+            return spinalDevice;
+        }
+        catch (error) {
+            displayLog_1.default.error(`[initSpinalListenerModel] - Error initializing ${device.getName().get()} due to: ${error.message}`);
+            return null;
+        }
     }
     _getSpinalListenerData(listeners) {
         listeners = Array.isArray(listeners) ? listeners : [listeners];
@@ -130,15 +116,13 @@ class SpinalNetworkUtils extends stream_1.EventEmitter {
     // 	}
     // 	return result;
     // }
-    _checkIfListenerModelIsValid(argListenerModel, device) {
-        return __awaiter(this, void 0, void 0, function* () {
-            const listenerModel = yield device.info.listener.load();
-            if (listenerModel._server_id == argListenerModel._server_id)
-                return true;
-            return false;
-            //TODO: check if the listener model is valid, for example, check if the device is still connected;
-            // check wich model is the valid one;
-        });
+    async _checkIfListenerModelIsValid(argListenerModel, device) {
+        const listenerModel = await device.info.listener.load();
+        if (listenerModel._server_id == argListenerModel._server_id)
+            return true;
+        return false;
+        //TODO: check if the listener model is valid, for example, check if the device is still connected;
+        // check wich model is the valid one;
     }
 }
 exports.SpinalNetworkUtils = SpinalNetworkUtils;

@@ -6,6 +6,9 @@
 // import OPCUAFactory from "./utils/OPCUAFactory";
 // import { SpinalContext, SpinalGraph, SpinalNode } from "spinal-env-viewer-graph-service";
 // import spinalLog from "./utils/displayLog";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 // const { spinalCore } = require("spinal-core-connectorjs_type");
 // const { SpinalBmsNetwork } = require("spinal-model-bmsnetwork");
@@ -62,7 +65,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 // 		spinalLog.log(`Node id: ${id} value: ${dataValue}`);
 // 	});
 // }())
-const displayLog_1 = require("./utils/displayLog");
+const displayLog_1 = __importDefault(require("./utils/displayLog"));
 const OPCUAFactory_1 = require("./utils/OPCUAFactory");
 function getNodePaht(ip, port, nodePath) {
     const opcuaService = OPCUAFactory_1.OPCUAFactory.getOPCUAInstance(`opc.tcp://${ip}:${port}`);

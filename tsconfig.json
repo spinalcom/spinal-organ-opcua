@@ -1,16 +1,16 @@
 {
   "compilerOptions": {
-    "baseUrl": ".",
-    "paths": {
-      "*": ["types/*"]
-    },
     "skipLibCheck": true,
-    "target": "es2015",
-    "module": "commonjs",
+    "target": "es2022",
+    "useDefineForClassFields": false,
+    "module": "node20",
+    "moduleResolution": "node16",
+    "rootDir": "src",
+    "strict": false,
+    "types": ["node"],
     "outDir": "dist",
     "sourceMap": true,
     "declaration": true,
-    "moduleResolution": "node",
     "resolveJsonModule": true
   },
   "include": ["src/**/*.ts"],

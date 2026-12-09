@@ -1,4 +1,3 @@
-/// <reference types="node" />
 import { EventEmitter } from "events";
 import { SpinalNode, SpinalContext } from "spinal-env-viewer-graph-service";
 import { IOPCNode } from "../interfaces/OPCNode";

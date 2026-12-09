@@ -1,6 +1,6 @@
 require("json5/lib/register");
 const pm2 = require("pm2");
-require("dotenv").config();
+require("dotenv").config({ quiet: true });
 
 const name = process.env.ORGAN_NAME;
 
