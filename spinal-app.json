@@ -1,0 +1,36 @@
+{
+  "format": 1,
+  "kind": "organ",
+  "node": "20",
+  "install": {
+    "mode": "auto",
+    "libraries": "lock"
+  },
+  "build": {
+    "mode": "npm"
+  },
+  "run": [
+    {
+      "name": "main",
+      "script": "index.js",
+      "mode": "daemon",
+      "default": true
+    },
+    {
+      "name": "create-certificate",
+      "script": "create_certificate.js",
+      "mode": "on-demand",
+      "default": false,
+      "description": "creates the certificate of its OPC UA client"
+    }
+  ],
+  "env": {
+    "template": ".env copy",
+    "secrets": [
+      "PASSWORD"
+    ]
+  },
+  "needs": [
+    "spinalhub"
+  ]
+}
