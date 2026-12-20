@@ -14,7 +14,7 @@
   "author": "",
   "license": "ISC",
   "engines": {
-    "node": ">=24"
+    "node": ">=20.19"
   },
   "dependencies": {
     "@datastructures-js/priority-queue": "^5.4.1",
